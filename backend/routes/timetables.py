@@ -35,6 +35,8 @@ def generate_timetable_endpoint(payload: GenerateTimetableRequest, db: Session =
         preserve_placement=payload.preserve_placement,
         time_limit_seconds=payload.time_limit_seconds,
         notes=payload.notes,
+        optimization_profile=payload.optimization_profile,
+        generation_mode=payload.generation_mode,
     )
     if not res["success"]:
         raise HTTPException(
@@ -154,6 +156,8 @@ def modify_timetable_endpoint(
         extra_constraints=extra,
         persist_constraint=payload.constraint,
         base_timetable_id=tt.id,
+        optimization_profile=payload.optimization_profile,
+        generation_mode=payload.generation_mode,
     )
     if not res["success"]:
         raise HTTPException(

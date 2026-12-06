@@ -6,10 +6,12 @@ from backend.models import (
     Allocation,
     AppContext,
     CustomConstraint,
+    Meeting,
     Section,
     Timetable,
 )
 from backend.scheduler.constraints import ConstraintData
+from backend.scheduler.feasibility import check_scheduling_feasibility
 from backend.scheduler.solver import SolverResult, solve_timetable
 from backend.scheduler.validator import validate_allocations
 from backend.schemas import (
@@ -35,14 +37,32 @@ def generate_and_save_timetable(
     extra_constraints: Optional[List[ConstraintData]] = None,
     persist_constraint: Optional[CustomConstraintCreate] = None,
     base_timetable_id: Optional[int] = None,
+    optimization_profile: str = "balanced_workload",
+    generation_mode: str = "repair",
 ) -> Dict[str, Any]:
-    """Generate a timetable using OR-Tools, validate independently, and save atomically if valid."""
+    """Run preliminary feasibility, solve via OR-Tools, validate independently, and save atomically if valid."""
     with timetable_write_lock:
         if not section_ids:
             all_secs = db.query(Section).all()
             target_section_ids = [s.id for s in all_secs]
         else:
             target_section_ids = list(dict.fromkeys(section_ids))
+
+        prelim = check_scheduling_feasibility(
+            db=db,
+            section_ids=target_section_ids,
+            extra_constraints=extra_constraints,
+        )
+        if not prelim["is_preliminary_feasible"]:
+            return {
+                "success": False,
+                "status": "INFEASIBLE",
+                "duration_ms": 0.0,
+                "conflicts": [i["message"] for i in prelim["issues"]],
+                "preliminary_feasibility": prelim,
+                "timetable": None,
+                "validation_report": None,
+            }
 
         solver_res: SolverResult = solve_timetable(
             db=db,
@@ -52,6 +72,8 @@ def generate_and_save_timetable(
             preserve_placement=preserve_placement,
             time_limit_seconds=time_limit_seconds,
             base_timetable_id=base_timetable_id,
+            optimization_profile=optimization_profile,
+            generation_mode=generation_mode,
         )
 
         if solver_res.status not in ("OPTIMAL", "FEASIBLE"):
@@ -103,6 +125,33 @@ def generate_and_save_timetable(
 
             db.query(Timetable).filter(Timetable.is_active == True).update({"is_active": False})
 
+            ctx = db.query(AppContext).first()
+            active_constraints_snap = [
+                {
+                    "id": c.id,
+                    "type": c.constraint_type,
+                    "hardness": c.hardness,
+                    "day": c.day,
+                    "description": c.description,
+                }
+                for c in db.query(CustomConstraint)
+                .filter(CustomConstraint.is_active == True, CustomConstraint.is_recurring == True)
+                .all()
+            ]
+            active_meetings_snap = [
+                {"id": m.id, "title": m.title, "day": m.day, "start_period": m.start_period}
+                for m in db.query(Meeting).filter(Meeting.status == "scheduled", Meeting.is_recurring == True).all()
+            ]
+            gen_ctx = {
+                "generation_mode": generation_mode,
+                "optimization_profile": optimization_profile,
+                "preserve_existing": preserve_existing and generation_mode != "fresh",
+                "context_version": ctx.context_version if ctx else 1,
+                "applied_constraints": active_constraints_snap,
+                "scheduled_meetings": active_meetings_snap,
+                "assumptions": val_report.assumptions,
+            }
+
             tt = Timetable(
                 version=_next_version(db),
                 status=solver_res.status,
@@ -113,7 +162,8 @@ def generate_and_save_timetable(
                 validation_status="valid" if val_report.is_valid else "invalid",
                 validation_report=val_report.model_dump(),
                 section_ids=all_checked_sections,
-                notes=notes or f"Generated for sections {target_section_ids}",
+                notes=notes or f"Generated ({generation_mode}, {optimization_profile}) for sections {target_section_ids}",
+                generation_context=gen_ctx,
             )
             db.add(tt)
             db.flush()
@@ -201,6 +251,7 @@ def format_timetable_out(tt: Timetable) -> TimetableOut:
         validation_report=tt.validation_report or {},
         section_ids=tt.section_ids or [],
         notes=tt.notes or "",
+        generation_context=tt.generation_context or {},
         allocations=allocs_out,
     )
 
@@ -221,4 +272,5 @@ def format_timetable_summary(tt: Timetable) -> TimetableSummaryOut:
         section_ids=tt.section_ids or [],
         allocation_count=len(tt.allocations) if tt.allocations is not None else 0,
         notes=tt.notes or "",
+        generation_context=tt.generation_context or {},
     )

@@ -43,6 +43,10 @@ export function App() {
   const [timetablesList, setTimetablesList] = useState<TimetableSummary[]>([]);
   const [activeTimetable, setActiveTimetable] = useState<Timetable | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+  const [authTokenInput, setAuthTokenInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const refreshAll = useCallback(async (preferredTimetableId?: number) => {
     try {
@@ -99,8 +103,68 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    refreshAll();
+    (async () => {
+      try {
+        const st = await api.getAuthStatus();
+        setAuthRequired(st.auth_required);
+        setAuthenticated(st.authenticated);
+        if (!st.auth_required || st.authenticated) {
+          await refreshAll();
+        }
+      } catch {
+        await refreshAll();
+      }
+    })();
   }, [refreshAll]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    try {
+      await api.login(authTokenInput);
+      setAuthenticated(true);
+      setAuthTokenInput('');
+      await refreshAll();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid access token');
+    }
+  };
+
+  if (authRequired && !authenticated) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-slate-950 text-slate-100 p-4">
+        <form
+          onSubmit={handleLoginSubmit}
+          className="w-full max-w-sm rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-4 shadow-xl"
+        >
+          <div>
+            <h1 className="text-base font-semibold text-slate-100">Chronos Academic</h1>
+            <p className="mt-1 text-xs text-slate-400">
+              Enter the deployment access token to open the scheduling workspace.
+            </p>
+          </div>
+          {authError && (
+            <div className="rounded border border-rose-800/60 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+              {authError}
+            </div>
+          )}
+          <input
+            type="password"
+            value={authTokenInput}
+            onChange={(e) => setAuthTokenInput(e.target.value)}
+            placeholder="Access token"
+            className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="w-full rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 transition-colors"
+          >
+            Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">

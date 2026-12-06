@@ -64,6 +64,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [selectedSession, setSelectedSession] = useState<Allocation | null>(null);
   const [expandedTimetable, setExpandedTimetable] = useState(false);
+  const [showContextPanel, setShowContextPanel] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -443,6 +444,61 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           {actionError && (
             <div className="mb-3 rounded-md border border-rose-800/60 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
               {actionError}
+            </div>
+          )}
+
+          {/* Generation Context & Scheduling Decisions Panel */}
+          {activeTimetable && (
+            <div className="mb-3 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2 text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-semibold text-slate-200">Generation Context</span>
+                  <span>
+                    Mode:{' '}
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-indigo-300">
+                      {activeTimetable.generation_context?.generation_mode ||
+                        (activeTimetable.is_baseline_imported ? 'imported_baseline' : 'standard')}
+                    </span>
+                  </span>
+                  <span>
+                    Profile:{' '}
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-emerald-300">
+                      {activeTimetable.generation_context?.optimization_profile || 'balanced_workload'}
+                    </span>
+                  </span>
+                  <span>
+                    Constraints:{' '}
+                    <span className="text-slate-100">
+                      {activeTimetable.generation_context?.applied_constraints?.length ?? 0}
+                    </span>
+                  </span>
+                  <span>
+                    Meetings:{' '}
+                    <span className="text-slate-100">
+                      {activeTimetable.generation_context?.scheduled_meetings?.length ?? 0}
+                    </span>
+                  </span>
+                  <span>
+                    Hard/Soft:{' '}
+                    <span className="text-slate-100">
+                      {activeTimetable.validation_report?.hard_violation_count ?? 0}/
+                      {activeTimetable.validation_report?.soft_violation_count ?? 0}
+                    </span>
+                  </span>
+                </div>
+                <button
+                  onClick={() => setShowContextPanel((v) => !v)}
+                  className="text-slate-400 hover:text-slate-200 underline"
+                >
+                  {showContextPanel ? 'Hide details' : 'Show details'}
+                </button>
+              </div>
+              {showContextPanel && (activeTimetable.validation_report?.assumptions?.length ?? 0) > 0 && (
+                <div className="mt-1.5 border-t border-slate-800/80 pt-1.5 text-slate-400">
+                  <span className="font-medium text-slate-300">Assumptions: </span>
+                  {activeTimetable.validation_report.assumptions?.join(' • ')}
+                </div>
+              )}
             </div>
           )}
 

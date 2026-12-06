@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -57,9 +58,15 @@ def _ai_available() -> bool:
 
 
 @router.get("/health")
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    db_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
     return {
-        "status": "ok",
+        "status": "ok" if db_ok else "degraded",
+        "database": "connected" if db_ok else "error",
         "ai_available": _ai_available(),
         "gemini_model": settings.active_model_name,
         "llm_provider": settings.active_llm_provider,

@@ -54,6 +54,8 @@ def solve_timetable(
     preserve_placement: bool = True,
     time_limit_seconds: Optional[float] = None,
     base_timetable_id: Optional[int] = None,
+    optimization_profile: str = "balanced_workload",
+    generation_mode: str = "repair",
 ) -> SolverResult:
     """Run OR-Tools CP-SAT solver across selected sections/batches globally."""
     t0 = time.perf_counter()
@@ -97,7 +99,11 @@ def solve_timetable(
     section_map: Dict[int, Section] = {s.id: s for s in all_sections}
     room_map: Dict[int, Room] = {r.id: r for r in db.query(Room).all()}
 
-    db_constraints = db.query(CustomConstraint).filter(CustomConstraint.is_active == True).all()
+    db_constraints = (
+        db.query(CustomConstraint)
+        .filter(CustomConstraint.is_active == True, CustomConstraint.is_recurring == True)
+        .all()
+    )
     all_constraints: List[ConstraintData] = [
         ConstraintData(
             constraint_type=c.constraint_type,
@@ -118,8 +124,8 @@ def solve_timetable(
     hard_constraints = [c for c in all_constraints if c.hardness == "hard"]
     soft_constraints = [c for c in all_constraints if c.hardness == "soft"]
 
-    # Mandatory scheduled meetings block attendees & rooms
-    meetings = db.query(Meeting).filter(Meeting.status == "scheduled").all()
+    # Mandatory recurring scheduled meetings block attendees & rooms
+    meetings = db.query(Meeting).filter(Meeting.status == "scheduled", Meeting.is_recurring == True).all()
     meeting_fac_blocked: Set[Tuple[int, str, int]] = set()
     meeting_room_blocked: Set[Tuple[int, str, int]] = set()
     for mt in meetings:
@@ -135,12 +141,18 @@ def solve_timetable(
     else:
         base_tt = db.query(Timetable).filter(Timetable.is_active == True).first()
 
+    # Fresh generation must not copy historical baseline allocations as previous_placement hints
+    effective_preserve_existing = preserve_existing and generation_mode != "fresh"
+    if base_tt is not None and base_tt.is_baseline_imported and generation_mode == "fresh":
+        effective_preserve_existing = False
+
     fixed_other_allocations: List[Allocation] = []
     prev_target_allocations: List[Allocation] = []
     if base_tt is not None:
         for alloc in base_tt.allocations:
             if alloc.section_id in target_section_set:
-                prev_target_allocations.append(alloc)
+                if effective_preserve_existing or preserve_placement or alloc.is_locked:
+                    prev_target_allocations.append(alloc)
             else:
                 fixed_other_allocations.append(alloc)
 
@@ -451,15 +463,16 @@ def solve_timetable(
         section_ids=target_section_ids,
         faculty_ids=involved_faculty_ids,
         soft_constraints=soft_constraints,
-        preserve_existing=preserve_existing,
+        preserve_existing=effective_preserve_existing,
         faculty_preferred_timings=fac_pref_map,
+        optimization_profile=optimization_profile,
     )
     if not isinstance(obj_expr, int):
         model.Minimize(obj_expr)
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit_seconds or settings.SOLVER_TIME_LIMIT_SECONDS)
-    solver.parameters.num_search_workers = 4
+    solver.parameters.num_search_workers = max(1, int(settings.SOLVER_NUM_WORKERS))
 
     raw_status = solver.Solve(model)
     status_str = STATUS_MAP.get(raw_status, "UNKNOWN")

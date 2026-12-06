@@ -511,10 +511,15 @@ def import_velammal_reference_data(db: Session, force_replace: bool = False) -> 
         objective_value=None,
         is_active=True,
         is_baseline_imported=True,
-        validation_status="valid",
-        validation_report={"is_valid": True, "violation_count": 0, "violations": [], "assumptions": ["Imported directly from supplied reference PDFs"]},
+        validation_status="pending",
+        validation_report={},
         section_ids=[sec_iii.id, sec_v.id, sec_vii.id],
         notes="Original Velammal Engineering College Odd Sem 2026-27 Timetable (Imported from PDFs)",
+        generation_context={
+            "generation_mode": "imported_baseline",
+            "optimization_profile": "historical_reference",
+            "is_mandatory": False,
+        },
     )
     db.add(baseline_tt)
     db.flush()
@@ -572,6 +577,12 @@ def import_velammal_reference_data(db: Session, force_replace: bool = False) -> 
     for day, slots in vii_grid.items():
         for sc, fn, sp, dur in slots:
             _add_alloc(sec_vii, sc, fn, "LH-IV-CS", day, sp, dur)
+
+    db.flush()
+    from backend.scheduler.validator import validate_timetable_model
+    baseline_report = validate_timetable_model(db, baseline_tt.id)
+    baseline_tt.validation_status = "valid" if baseline_report.is_valid else "invalid"
+    baseline_tt.validation_report = baseline_report.model_dump()
 
     # 10. Data Reconciliation Discrepancies
     discrepancies = [

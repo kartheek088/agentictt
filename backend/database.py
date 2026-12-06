@@ -15,6 +15,9 @@ engine = create_engine(
 def _set_sqlite_pragma(dbapi_connection, _connection_record):
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute("PRAGMA busy_timeout=5000")
     cursor.close()
 
 
@@ -76,12 +79,14 @@ def ensure_schema_migrations() -> None:
         ],
         "timetables": [
             ("is_baseline_imported", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("generation_context", "JSON NOT NULL DEFAULT '{}'"),
         ],
         "allocations": [
             ("subgroup", "VARCHAR(30) NOT NULL DEFAULT 'ALL'"),
         ],
         "app_context": [
             ("active_faculty_id", "INTEGER"),
+            ("context_version", "INTEGER NOT NULL DEFAULT 1"),
         ],
     }
 

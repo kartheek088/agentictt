@@ -1,9 +1,11 @@
+import os
 from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = str(ROOT_DIR / "backend" / "timetable.db")
 
 
 class Settings(BaseSettings):
@@ -19,9 +21,16 @@ class Settings(BaseSettings):
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     GOOGLE_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-2.5-flash"
-    DATABASE_PATH: str = str(ROOT_DIR / "backend" / "timetable.db")
+    DATABASE_PATH: str = DEFAULT_DB_PATH
+    RAILWAY_VOLUME_MOUNT_PATH: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     SOLVER_TIME_LIMIT_SECONDS: int = 15
+    SOLVER_NUM_WORKERS: int = 4
+    AGENT_MAX_ITERATIONS: int = 12
+    AGENT_MAX_HISTORY_MESSAGES: int = 12
+    APP_AUTH_TOKEN: str = ""
+    RATE_LIMIT_PER_MINUTE: int = 60
+    EXPENSIVE_RATE_LIMIT_PER_MINUTE: int = 12
 
     @property
     def has_openrouter_key(self) -> bool:
@@ -65,9 +74,14 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        db_path = Path(self.DATABASE_PATH)
-        if not db_path.is_absolute():
-            db_path = ROOT_DIR / db_path
+        env_db = os.environ.get("DATABASE_PATH", "").strip()
+        vol_dir = (self.RAILWAY_VOLUME_MOUNT_PATH or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", "")).strip()
+        if not env_db and vol_dir:
+            db_path = Path(vol_dir) / "timetable.db"
+        else:
+            db_path = Path(self.DATABASE_PATH)
+            if not db_path.is_absolute():
+                db_path = ROOT_DIR / db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
         return f"sqlite:///{db_path}"
 

@@ -6,6 +6,11 @@ from backend.database import get_db
 from backend.models import Faculty, Meeting, Room
 from backend.scheduler.repair import find_common_meeting_slots, find_meeting_conflicts_with_timetable
 from backend.schemas import MeetingCreate, MeetingOut, MeetingUpdate
+from backend.services.mutation_service import (
+    cancel_meeting_tx,
+    create_meeting_tx,
+    update_meeting_tx,
+)
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
 
@@ -75,30 +80,24 @@ def search_common_slots(payload: dict, db: Session = Depends(get_db)):
 
 @router.post("", response_model=MeetingOut, status_code=201)
 def create_meeting(payload: MeetingCreate, db: Session = Depends(get_db)):
-    m = Meeting(**payload.model_dump(), status="scheduled")
-    db.add(m)
-    db.commit()
-    db.refresh(m)
-    return _to_out(m, db)
+    res = create_meeting_tx(db, payload)
+    if not res["success"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return _to_out(res["meeting"], db)
 
 
 @router.patch("/{meeting_id}", response_model=MeetingOut)
 def update_meeting(meeting_id: int, payload: MeetingUpdate, db: Session = Depends(get_db)):
-    m = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Meeting not found")
-    for k, v in payload.model_dump(exclude_none=True).items():
-        setattr(m, k, v)
-    db.commit()
-    db.refresh(m)
-    return _to_out(m, db)
+    res = update_meeting_tx(db, meeting_id, payload)
+    if not res["success"]:
+        code = 404 if "not found" in res["error"].lower() else 400
+        raise HTTPException(status_code=code, detail=res["error"])
+    return _to_out(res["meeting"], db)
 
 
 @router.delete("/{meeting_id}")
 def cancel_meeting(meeting_id: int, db: Session = Depends(get_db)):
-    m = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Meeting not found")
-    m.status = "cancelled"
-    db.commit()
+    res = cancel_meeting_tx(db, meeting_id)
+    if not res["success"]:
+        raise HTTPException(status_code=404, detail=res["error"])
     return {"cancelled": True, "id": meeting_id}

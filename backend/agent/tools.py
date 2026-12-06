@@ -17,6 +17,7 @@ from backend.models import (
     Timetable,
 )
 from backend.scheduler.constraints import ConstraintData
+from backend.scheduler.feasibility import check_scheduling_feasibility
 from backend.scheduler.repair import (
     analyze_faculty_workload,
     compare_timetable_versions,
@@ -25,9 +26,51 @@ from backend.scheduler.repair import (
     find_meeting_conflicts_with_timetable,
 )
 from backend.scheduler.validator import validate_timetable_model
-from backend.schemas import CustomConstraintCreate, SUPPORTED_CONSTRAINT_TYPES
+from backend.schemas import (
+    CustomConstraintCreate,
+    MeetingCreate,
+    MeetingUpdate,
+    SUPPORTED_CONSTRAINT_TYPES,
+)
+from backend.services.context_service import assess_scheduling_context
 from backend.services.export_service import export_timetable_to_excel
+from backend.services.mutation_service import (
+    cancel_meeting_tx,
+    create_constraint_tx,
+    create_meeting_tx,
+    delete_constraint_tx,
+    update_meeting_tx,
+)
 from backend.services.timetable_service import generate_and_save_timetable
+
+
+@tool
+def assess_scheduling_context_tool(
+    operation: str = "assess",
+    section_ids: Optional[List[int]] = None,
+    faculty_ids: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """Assess current academic context: verified facts, historical baseline (non-mandatory), active constraints, meetings, faculty workloads, assumptions, missing info, preliminary feasibility, and recommended strategy."""
+    db = SessionLocal()
+    try:
+        return assess_scheduling_context(
+            db=db,
+            operation=operation,
+            section_ids=section_ids,
+            faculty_ids=faculty_ids,
+        )
+    finally:
+        db.close()
+
+
+@tool
+def check_feasibility_tool(section_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Run lightweight deterministic feasibility checks (faculty capacity, section slots, room compatibility, contradictory constraints) before solving."""
+    db = SessionLocal()
+    try:
+        return check_scheduling_feasibility(db=db, section_ids=section_ids)
+    finally:
+        db.close()
 
 
 @tool
@@ -350,11 +393,15 @@ def get_timetable(
 @tool
 def generate_timetable(
     section_ids: Optional[List[int]] = None,
-    preserve_existing: bool = True,
-    preserve_placement: bool = True,
+    preserve_existing: bool = False,
+    preserve_placement: bool = False,
+    optimization_profile: str = "balanced_workload",
+    generation_mode: str = "fresh",
     notes: str = "",
 ) -> Dict[str, Any]:
-    """Generate a new timetable across all three batches (or specified section_ids) using OR-Tools CP-SAT, validate independently, and save."""
+    """Generate a new timetable across all three batches (or specified section_ids) using OR-Tools CP-SAT, validate independently, and save.
+    optimization_profile: balanced_workload, minimum_disruption, meeting_aware, resource_constrained, or student_compact.
+    generation_mode: fresh (default, does not copy historical baseline), repair, or optimize."""
     db = SessionLocal()
     try:
         res = generate_and_save_timetable(
@@ -362,24 +409,34 @@ def generate_timetable(
             section_ids=section_ids,
             preserve_existing=preserve_existing,
             preserve_placement=preserve_placement,
-            notes=notes or "Generated via AI Assistant",
+            notes=notes or f"Generated via AI Assistant ({generation_mode}, {optimization_profile})",
+            optimization_profile=optimization_profile,
+            generation_mode=generation_mode,
         )
         if not res["success"]:
             return {
+                "operation": "generate_timetable",
                 "success": False,
                 "status": res["status"],
                 "duration_ms": res["duration_ms"],
                 "conflicts": res["conflicts"],
+                "preliminary_feasibility": res.get("preliminary_feasibility"),
             }
         tt = res["timetable"]
         return {
+            "operation": "generate_timetable",
             "success": True,
             "timetable_id": tt.id,
             "version": tt.version,
             "status": tt.status,
+            "generation_mode": generation_mode,
+            "optimization_profile": optimization_profile,
             "duration_ms": res["duration_ms"],
             "validation_status": tt.validation_status,
             "violation_count": res["validation_report"]["violation_count"],
+            "hard_violation_count": res["validation_report"].get("hard_violation_count", 0),
+            "soft_violation_count": res["validation_report"].get("soft_violation_count", 0),
+            "assumptions": res["validation_report"].get("assumptions", []),
             "section_ids": tt.section_ids,
             "allocation_count": len(tt.allocations),
         }
@@ -401,26 +458,14 @@ def add_constraint(
     date_str: Optional[str] = None,
     description: str = "",
 ) -> Dict[str, Any]:
-    """Create and persist a structured scheduling constraint.
+    """Create and persist a structured scheduling constraint via transactional service.
     Supported constraint_type: avoid_subject_slot, pin_subject_day, distribute_subject,
     faculty_unavailable, room_unavailable, lock_day, lock_labs, lock_session, lock_activity,
     max_consecutive_theory (periods=[N]), max_periods_per_day (periods=[N])."""
-    if constraint_type not in SUPPORTED_CONSTRAINT_TYPES:
-        return {"success": False, "error": f"Unsupported constraint_type '{constraint_type}'."}
-
     db = SessionLocal()
     try:
-        if section_id and not db.query(Section).filter(Section.id == section_id).first():
-            return {"success": False, "error": f"Section id {section_id} not found."}
-        if subject_id and not db.query(Subject).filter(Subject.id == subject_id).first():
-            return {"success": False, "error": f"Subject id {subject_id} not found."}
-        if faculty_id and not db.query(Faculty).filter(Faculty.id == faculty_id).first():
-            return {"success": False, "error": f"Faculty id {faculty_id} not found."}
-        if room_id and not db.query(Room).filter(Room.id == room_id).first():
-            return {"success": False, "error": f"Room id {room_id} not found."}
-
-        c = CustomConstraint(
-            constraint_type=constraint_type,
+        payload = CustomConstraintCreate(
+            constraint_type=constraint_type,  # type: ignore
             section_id=section_id,
             subject_id=subject_id,
             faculty_id=faculty_id,
@@ -433,10 +478,19 @@ def add_constraint(
             is_active=True,
             description=description or f"{constraint_type} ({hardness})",
         )
-        db.add(c)
-        db.commit()
-        db.refresh(c)
-        return {"success": True, "constraint_id": c.id, "description": c.description}
+        res = create_constraint_tx(db, payload)
+        if not res["success"]:
+            return {"operation": "add_constraint", "success": False, "error": res["error"]}
+        c = res["constraint"]
+        return {
+            "operation": "add_constraint",
+            "success": True,
+            "constraint_id": c.id,
+            "is_recurring": c.is_recurring,
+            "description": c.description,
+        }
+    except Exception as exc:
+        return {"operation": "add_constraint", "success": False, "error": str(exc)}
     finally:
         db.close()
 
@@ -446,13 +500,48 @@ def remove_constraint(constraint_id: int) -> Dict[str, Any]:
     """Remove a user-defined custom constraint by its ID."""
     db = SessionLocal()
     try:
-        c = db.query(CustomConstraint).filter(CustomConstraint.id == constraint_id).first()
-        if not c:
-            return {"success": False, "error": f"Constraint id {constraint_id} not found."}
-        desc = c.description
-        db.delete(c)
+        res = delete_constraint_tx(db, constraint_id)
+        return {"operation": "remove_constraint", **res}
+    finally:
+        db.close()
+
+
+@tool
+def update_faculty_availability(
+    faculty_id: int,
+    day: str,
+    restricted_periods: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """Update a faculty member's restricted/unavailable periods on a specific day (replaces any prior restricted_timings for that day; pass empty list [] to clear restrictions on that day)."""
+    db = SessionLocal()
+    try:
+        fac = db.query(Faculty).filter(Faculty.id == faculty_id).first()
+        if not fac:
+            return {"operation": "update_faculty_availability", "success": False, "error": f"Faculty id {faculty_id} not found."}
+        restr = dict(fac.restricted_timings or {})
+        if restricted_periods:
+            restr[day] = sorted(set(restricted_periods))
+        else:
+            restr.pop(day, None)
+        fac.restricted_timings = restr
+        # Also deactivate any active recurring faculty_unavailable constraints for this faculty+day so overrides take effect cleanly
+        db.query(CustomConstraint).filter(
+            CustomConstraint.constraint_type == "faculty_unavailable",
+            CustomConstraint.faculty_id == faculty_id,
+            CustomConstraint.day == day,
+            CustomConstraint.is_active == True,
+        ).update({"is_active": False})
+        ctx = db.query(AppContext).first()
+        if ctx:
+            ctx.context_version = (ctx.context_version or 1) + 1
         db.commit()
-        return {"success": True, "removed_id": constraint_id, "description": desc}
+        return {
+            "operation": "update_faculty_availability",
+            "success": True,
+            "faculty": fac.name,
+            "day": day,
+            "restricted_periods": restr.get(day, []),
+        }
     finally:
         db.close()
 
@@ -471,10 +560,12 @@ def modify_timetable(
     preserve_existing: bool = True,
     preserve_placement: bool = True,
     persist_constraint: bool = True,
+    optimization_profile: str = "minimum_disruption",
+    generation_mode: str = "repair",
 ) -> Dict[str, Any]:
     """Modify the active timetable by applying a new constraint (or session move), re-solving across all batches, validating independently, and saving a new version only if valid."""
     if constraint_type not in SUPPORTED_CONSTRAINT_TYPES:
-        return {"success": False, "error": f"Unsupported constraint_type '{constraint_type}'."}
+        return {"operation": "modify_timetable", "success": False, "error": f"Unsupported constraint_type '{constraint_type}'."}
 
     db = SessionLocal()
     try:
@@ -518,24 +609,32 @@ def modify_timetable(
             extra_constraints=[c_data],
             persist_constraint=c_create,
             base_timetable_id=active_tt.id if active_tt else None,
+            optimization_profile=optimization_profile,
+            generation_mode=generation_mode,
         )
 
         if not res["success"]:
             return {
+                "operation": "modify_timetable",
                 "success": False,
                 "status": res["status"],
                 "conflicts": res["conflicts"],
+                "preliminary_feasibility": res.get("preliminary_feasibility"),
                 "message": "Modification could not be satisfied; previous timetable remains active and unchanged.",
             }
 
         tt = res["timetable"]
         return {
+            "operation": "modify_timetable",
             "success": True,
             "timetable_id": tt.id,
             "version": tt.version,
             "status": tt.status,
+            "optimization_profile": optimization_profile,
+            "generation_mode": generation_mode,
             "validation_status": tt.validation_status,
             "violation_count": res["validation_report"]["violation_count"],
+            "hard_violation_count": res["validation_report"].get("hard_violation_count", 0),
             "duration_ms": res["duration_ms"],
         }
     finally:
@@ -619,11 +718,11 @@ def create_meeting(
     is_recurring: bool = True,
     date_str: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Schedule a formal meeting (blocks required attendees and room in future solver runs)."""
+    """Schedule a formal meeting via transactional service (blocks required attendees and room in future solver runs)."""
     db = SessionLocal()
     try:
         ids = required_attendee_ids or [f.id for f in db.query(Faculty).all()]
-        m = Meeting(
+        payload = MeetingCreate(
             title=title,
             meeting_type=meeting_type,
             required_attendee_ids=ids,
@@ -635,22 +734,23 @@ def create_meeting(
             is_fixed=True,
             is_recurring=is_recurring,
             room_id=room_id,
-            status="scheduled",
         )
-        db.add(m)
-        db.commit()
-        db.refresh(m)
-        conflicts = find_meeting_conflicts_with_timetable(db, m)
+        res = create_meeting_tx(db, payload)
+        if not res["success"]:
+            return {"operation": "create_meeting", "success": False, "error": res["error"]}
+        m = res["meeting"]
         return {
+            "operation": "create_meeting",
             "success": True,
             "meeting_id": m.id,
             "title": m.title,
             "day": m.day,
             "start_period": m.start_period,
             "duration_periods": m.duration_periods,
+            "is_recurring": m.is_recurring,
             "attendee_count": len(ids),
-            "conflicts_with_active_timetable": conflicts,
-            "requires_timetable_regeneration": len(conflicts) > 0,
+            "conflicts_with_active_timetable": res["conflicts"],
+            "requires_timetable_regeneration": res["requires_timetable_regeneration"],
         }
     finally:
         db.close()
@@ -666,15 +766,19 @@ def reschedule_meeting(
     """Reschedule an existing meeting to a new day and start_period."""
     db = SessionLocal()
     try:
-        m = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-        if not m:
-            return {"success": False, "error": f"Meeting {meeting_id} not found."}
-        m.day = day
-        m.start_period = start_period
-        if duration_periods is not None:
-            m.duration_periods = duration_periods
-        db.commit()
-        return {"success": True, "meeting_id": m.id, "day": m.day, "start_period": m.start_period}
+        payload = MeetingUpdate(day=day, start_period=start_period, duration_periods=duration_periods)
+        res = update_meeting_tx(db, meeting_id, payload)
+        if not res["success"]:
+            return {"operation": "reschedule_meeting", "success": False, "error": res["error"]}
+        m = res["meeting"]
+        return {
+            "operation": "reschedule_meeting",
+            "success": True,
+            "meeting_id": m.id,
+            "day": m.day,
+            "start_period": m.start_period,
+            "conflicts_with_active_timetable": res["conflicts"],
+        }
     finally:
         db.close()
 
@@ -684,12 +788,11 @@ def cancel_meeting(meeting_id: int) -> Dict[str, Any]:
     """Cancel an existing meeting by ID."""
     db = SessionLocal()
     try:
-        m = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-        if not m:
-            return {"success": False, "error": f"Meeting {meeting_id} not found."}
-        m.status = "cancelled"
-        db.commit()
-        return {"success": True, "cancelled_meeting_id": m.id, "title": m.title}
+        res = cancel_meeting_tx(db, meeting_id)
+        if not res["success"]:
+            return {"operation": "cancel_meeting", "success": False, "error": res["error"]}
+        m = res["meeting"]
+        return {"operation": "cancel_meeting", "success": True, "cancelled_meeting_id": m.id, "title": m.title}
     finally:
         db.close()
 
@@ -893,11 +996,14 @@ def export_timetable(
 
 
 ALL_AGENT_TOOLS = [
+    assess_scheduling_context_tool,
+    check_feasibility_tool,
     get_college_context,
     get_faculty,
     get_faculty_timetable,
     get_faculty_workload,
     configure_faculty_policy,
+    update_faculty_availability,
     get_subjects,
     get_timetable,
     generate_timetable,

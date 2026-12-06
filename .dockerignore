@@ -1,0 +1,32 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.pytest_cache
+__pycache__
+*.py[cod]
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+backend/.venv
+backend/tests
+backend/__pycache__
+backend/**/__pycache__
+
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Protect institutional reference PDFs and local screenshots from container image
+UPDATED 23-27 ODD TT.pdf
+UPDATED 24-28 ODD TT.pdf
+UPDATED 25-29 ODD TT.pdf
+USER_AND_CONSTRAINTS_GUIDE.pdf
+USER_AND_CONSTRAINTS_GUIDE.md
+Pasted image.png
+README.md
+start.sh

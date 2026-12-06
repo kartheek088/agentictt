@@ -53,9 +53,13 @@ def validate_allocations(
     section_map = {s.id: s for s in db.query(Section).all()}
     room_map = {r.id: r for r in db.query(Room).all()}
     assignments = db.query(TeachingAssignment).all()
-    meetings = db.query(Meeting).filter(Meeting.status == "scheduled").all()
+    meetings = db.query(Meeting).filter(Meeting.status == "scheduled", Meeting.is_recurring == True).all()
 
-    db_constraints = db.query(CustomConstraint).filter(CustomConstraint.is_active == True).all()
+    db_constraints = (
+        db.query(CustomConstraint)
+        .filter(CustomConstraint.is_active == True, CustomConstraint.is_recurring == True)
+        .all()
+    )
     all_constraints: List[ConstraintData] = [
         ConstraintData(
             constraint_type=c.constraint_type,
@@ -194,6 +198,17 @@ def validate_allocations(
                         affected_allocations=[alloc],
                     )
                 )
+
+        room_avail_day = set((room.availability or {}).get(day, list(range(1, global_periods + 1))))
+        if not all(p in room_avail_day for p in occ):
+            violations.append(
+                ValidationViolation(
+                    category="room_availability_violation",
+                    severity="hard",
+                    description=f"Room {room.name} is unavailable on {day} periods {occ}.",
+                    affected_allocations=[alloc],
+                )
+            )
 
         dummy_spec = SessionSpec(
             session_idx=0,
@@ -386,6 +401,24 @@ def validate_allocations(
                         affected_allocations=[la],
                     )
                 )
+
+    # Soft preference metrics (do not affect is_valid, reported separately)
+    for fac_id, fac in faculty_map.items():
+        for day in working_days:
+            run = 0
+            for p in range(1, global_periods + 1):
+                if (fac_id, day, p) in fac_theory_slots:
+                    run += 1
+                else:
+                    if run == 2 and fac.max_consecutive_theory >= 2:
+                        violations.append(
+                            ValidationViolation(
+                                category="soft_consecutive_theory",
+                                severity="soft",
+                                description=f"Faculty {fac.name} has 2 back-to-back theory periods on {day} ending P{p - 1}.",
+                            )
+                        )
+                    run = 0
 
     assumptions = [
         "Room assignments (LH-II-CS, LH-III-CS, LH-IV-CS, CYBER-LAB-1/2) are demonstration assumptions (omitted in source PDFs).",

@@ -23,6 +23,7 @@ const API_BASE = '/api';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
     ...options,
   });
@@ -45,6 +46,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getAuthStatus: () => request<{ auth_required: boolean; authenticated: boolean }>('/auth/status'),
+  login: (token: string) =>
+    request<{ authenticated: boolean; auth_required: boolean }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
   getContext: () => request<AppContextData>('/context'),
   updateContext: (data: { active_department_id?: number; active_section_ids?: number[] }) =>
     request<AppContextData>('/context', { method: 'PUT', body: JSON.stringify(data) }),
@@ -106,7 +113,14 @@ export const api = {
   // Timetables
   listTimetables: () => request<TimetableSummary[]>('/timetables'),
   getTimetable: (id: number) => request<Timetable>(`/timetables/${id}`),
-  generateTimetable: (data: { section_ids?: number[]; preserve_existing?: boolean; notes?: string }) =>
+  generateTimetable: (data: {
+    section_ids?: number[];
+    preserve_existing?: boolean;
+    preserve_placement?: boolean;
+    optimization_profile?: string;
+    generation_mode?: string;
+    notes?: string;
+  }) =>
     request<{ success: boolean; timetable: Timetable }>('/timetables/generate', {
       method: 'POST',
       body: JSON.stringify(data),

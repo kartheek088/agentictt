@@ -309,6 +309,17 @@ class CustomConstraintCreate(BaseModel):
     is_active: bool = True
     description: str = ""
 
+    @model_validator(mode="after")
+    def validate_constraint_fields(self):
+        valid_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+        if self.day is not None and self.day not in valid_days:
+            raise ValueError(f"Invalid day '{self.day}'. Must be one of {sorted(valid_days)}")
+        if self.periods is not None:
+            for p in self.periods:
+                if p < 1 or p > 12:
+                    raise ValueError(f"Period {p} out of valid range 1..12")
+        return self
+
 
 class CustomConstraintUpdate(BaseModel):
     is_active: Optional[bool] = None
@@ -431,6 +442,7 @@ class TimetableOut(BaseModel):
     validation_report: Dict[str, Any]
     section_ids: List[int]
     notes: str
+    generation_context: Dict[str, Any] = Field(default_factory=dict)
     allocations: List[AllocationOut] = Field(default_factory=list)
 
 
@@ -448,12 +460,25 @@ class TimetableSummaryOut(BaseModel):
     section_ids: List[int]
     allocation_count: int = 0
     notes: str
+    generation_context: Dict[str, Any] = Field(default_factory=dict)
+
+
+OptimizationProfile = Literal[
+    "balanced_workload",
+    "minimum_disruption",
+    "meeting_aware",
+    "resource_constrained",
+    "student_compact",
+]
+GenerationMode = Literal["fresh", "repair", "optimize"]
 
 
 class GenerateTimetableRequest(BaseModel):
     section_ids: Optional[List[int]] = None
-    preserve_existing: bool = True
-    preserve_placement: bool = True
+    preserve_existing: bool = False
+    preserve_placement: bool = False
+    optimization_profile: OptimizationProfile = "balanced_workload"
+    generation_mode: GenerationMode = "fresh"
     time_limit_seconds: Optional[int] = Field(None, ge=1, le=60)
     notes: str = ""
 
@@ -462,6 +487,8 @@ class ModifyTimetableRequest(BaseModel):
     constraint: Optional[CustomConstraintCreate] = None
     move_session: Optional[Dict[str, Any]] = None
     preserve_existing: bool = True
+    optimization_profile: OptimizationProfile = "minimum_disruption"
+    generation_mode: GenerationMode = "repair"
     time_limit_seconds: Optional[int] = Field(None, ge=1, le=60)
     notes: str = "Timetable modification"
 
@@ -533,4 +560,5 @@ class ChatResponse(BaseModel):
     timetable_id: Optional[int] = None
     timetable_version: Optional[int] = None
     validation_summary: Optional[Dict[str, Any]] = None
+    generation_context: Optional[Dict[str, Any]] = None
     error: Optional[str] = None

@@ -240,6 +240,17 @@ export interface ValidationReport {
   checked_at: string;
 }
 
+export interface GenerationContext {
+  generation_mode?: string;
+  optimization_profile?: string;
+  preserve_existing?: boolean;
+  context_version?: number;
+  applied_constraints?: { id?: number; type?: string; hardness?: string; day?: string | null; description?: string }[];
+  scheduled_meetings?: { id?: number; title?: string; day?: string; start_period?: number }[];
+  assumptions?: string[];
+  is_mandatory?: boolean;
+}
+
 export interface Timetable {
   id: number;
   version: number;
@@ -253,6 +264,7 @@ export interface Timetable {
   validation_report: ValidationReport;
   section_ids: number[];
   notes: string;
+  generation_context?: GenerationContext;
   allocations: Allocation[];
 }
 
@@ -270,6 +282,7 @@ export interface TimetableSummary {
   section_ids: number[];
   allocation_count: number;
   notes: string;
+  generation_context?: GenerationContext;
 }
 
 export interface AppContextData {
@@ -322,5 +335,6 @@ export interface ChatResponse {
   timetable_id?: number | null;
   timetable_version?: number | null;
   validation_summary?: ValidationReport | null;
+  generation_context?: GenerationContext | null;
   error?: string | null;
 }

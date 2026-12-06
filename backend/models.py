@@ -199,6 +199,7 @@ class Timetable(Base):
     validation_report = Column(JSON, nullable=False, default=dict)
     section_ids = Column(JSON, nullable=False, default=list)
     notes = Column(Text, nullable=False, default="")
+    generation_context = Column(JSON, nullable=False, default=dict)
 
     allocations = relationship("Allocation", back_populates="timetable", cascade="all, delete-orphan")
 
@@ -269,4 +270,16 @@ class AppContext(Base):
     active_section_ids = Column(JSON, nullable=False, default=list)
     active_timetable_id = Column(Integer, ForeignKey("timetables.id", ondelete="SET NULL"), nullable=True)
     active_faculty_id = Column(Integer, ForeignKey("faculty.id", ondelete="SET NULL"), nullable=True)
+    context_version = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class ConversationMemory(Base):
+    __tablename__ = "conversation_memory"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(String(120), unique=True, nullable=False, index=True)
+    summary = Column(Text, nullable=False, default="")
+    decision_state = Column(JSON, nullable=False, default=dict)
+    messages = Column(JSON, nullable=False, default=list)
     updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
