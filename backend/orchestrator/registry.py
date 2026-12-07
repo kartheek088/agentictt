@@ -31,10 +31,23 @@ class AgentRegistry:
     def get(self, agent_id: str) -> Optional[AgentSpec]:
         return self._agents.get(agent_id)
 
-    def list_agents(self) -> List[Dict[str, object]]:
+    def list_agents(self, user_permissions: Optional[List[str]] = None) -> List[Dict[str, object]]:
+        from backend.config import settings
+
         out: List[Dict[str, object]] = []
         for spec in self._agents.values():
             available, status_note = (spec.availability_fn() if spec.availability_fn else (True, "ready"))
+            authorized = self.is_authorized(spec.agent_id, user_permissions)
+            if not available:
+                op_status = "disabled" if "disabled" in status_note.lower() else "database_unavailable"
+            elif not authorized:
+                op_status = "unauthorized"
+                status_note = "Insufficient permissions"
+            elif not settings.is_ai_configured:
+                op_status = "ai_unavailable"
+                status_note = "Deterministic mode (AI key not configured)"
+            else:
+                op_status = "ready"
             out.append({
                 "agent_id": spec.agent_id,
                 "name": spec.name,
@@ -43,7 +56,10 @@ class AgentRegistry:
                 "operations": spec.operations,
                 "required_permissions": spec.required_permissions,
                 "supported_input_types": spec.supported_input_types,
-                "available": available,
+                "available": available and authorized,
+                "authorized": authorized,
+                "ai_configured": settings.is_ai_configured,
+                "operational_status": op_status,
                 "status_note": status_note,
             })
         return out

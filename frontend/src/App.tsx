@@ -49,6 +49,17 @@ export function App() {
   const [authenticated, setAuthenticated] = useState(true);
   const [authTokenInput, setAuthTokenInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [visitedPages, setVisitedPages] = useState<Set<NavPage>>(() => new Set(['assistant']));
+
+  const handleSelectPage = (page: NavPage) => {
+    setActivePage(page);
+    setVisitedPages((prev) => {
+      if (prev.has(page)) return prev;
+      const next = new Set(prev);
+      next.add(page);
+      return next;
+    });
+  };
 
   const refreshAll = useCallback(async (preferredTimetableId?: number) => {
     try {
@@ -122,6 +133,10 @@ export function App() {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    if (!authTokenInput.trim()) {
+      setAuthError('Please enter an access token.');
+      return;
+    }
     try {
       await api.login(authTokenInput);
       setAuthenticated(true);
@@ -146,17 +161,32 @@ export function App() {
             </p>
           </div>
           {authError && (
-            <div className="rounded border border-rose-800/60 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+            <div
+              id="auth-token-error"
+              role="alert"
+              className="rounded border border-rose-800/60 bg-rose-950/40 px-3 py-2 text-xs text-rose-200"
+            >
               {authError}
             </div>
           )}
-          <input
-            type="password"
-            value={authTokenInput}
-            onChange={(e) => setAuthTokenInput(e.target.value)}
-            placeholder="Access token"
-            className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
-          />
+          <div>
+            <label htmlFor="auth-token-input" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Access Token
+            </label>
+            <input
+              id="auth-token-input"
+              type="password"
+              value={authTokenInput}
+              onChange={(e) => {
+                setAuthTokenInput(e.target.value);
+                if (authError) setAuthError(null);
+              }}
+              aria-invalid={Boolean(authError)}
+              aria-describedby={authError ? 'auth-token-error' : undefined}
+              placeholder="Paste deployment access token"
+              className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
           <button
             type="submit"
             className="w-full rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 transition-colors"
@@ -172,40 +202,44 @@ export function App() {
     <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
       <Sidebar
         activePage={activePage}
-        onSelectPage={setActivePage}
+        onSelectPage={handleSelectPage}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((c) => !c)}
       />
 
-      <main className="flex-1 overflow-y-auto flex flex-col">
+      <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto flex flex-col">
         {loadError && (
           <div className="border-b border-rose-800/60 bg-rose-950/50 px-4 py-2 text-xs text-rose-200">
             Backend connection error: {loadError}
           </div>
         )}
 
-        {activePage === 'assistant' && (
-          <UnifiedAssistantPage
-            departments={departments}
-            aiAvailable={context?.ai_available ?? false}
-            onNavigate={setActivePage}
-            onTimetableChanged={refreshAll}
-          />
+        {visitedPages.has('assistant') && (
+          <div className={activePage === 'assistant' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+            <UnifiedAssistantPage
+              departments={departments}
+              aiAvailable={context?.ai_available ?? false}
+              onNavigate={handleSelectPage}
+              onTimetableChanged={refreshAll}
+            />
+          </div>
         )}
 
         {activePage === 'overview' && (
           <OverviewPage stats={stats} onNavigate={setActivePage} />
         )}
 
-        {activePage === 'workspace' && (
-          <WorkspacePage
-            context={context}
-            sections={sections}
-            config={config}
-            activeTimetable={activeTimetable}
-            timetablesList={timetablesList}
-            onTimetableUpdated={refreshAll}
-          />
+        {visitedPages.has('workspace') && (
+          <div className={activePage === 'workspace' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+            <WorkspacePage
+              context={context}
+              sections={sections}
+              config={config}
+              activeTimetable={activeTimetable}
+              timetablesList={timetablesList}
+              onTimetableUpdated={refreshAll}
+            />
+          </div>
         )}
 
         {activePage === 'timetables' && (
@@ -242,8 +276,10 @@ export function App() {
           <MeetingsPage faculty={faculty} rooms={rooms} onRefresh={refreshAll} />
         )}
 
-        {activePage === 'placement' && (
-          <PlacementPage aiAvailable={context?.ai_available ?? false} />
+        {visitedPages.has('placement') && (
+          <div className={activePage === 'placement' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+            <PlacementPage aiAvailable={context?.ai_available ?? false} />
+          </div>
         )}
 
         {activePage === 'reconciliation' && <ReconciliationPage />}

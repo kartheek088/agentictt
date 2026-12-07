@@ -6,6 +6,7 @@ import contextvars
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from sqlalchemy.orm import Session
 
@@ -36,19 +37,31 @@ _OWNER_SCOPE_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("placemen
 _ALLOW_SYNTHETIC_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("placement_allow_synthetic", default=False)
 
 
+def _resolve_tool_scope(config: Optional[RunnableConfig] = None) -> tuple[str, str, bool]:
+    """Read session_id, owner_scope, and allow_synthetic from RunnableConfig (thread-safe across LangGraph ToolNode)."""
+    cfg = (config or {}).get("configurable", {}) if isinstance(config, dict) else {}
+    sid = cfg.get("placement_session_id") or _SESSION_ID_CTX.get()
+    scope = cfg.get("placement_owner_scope") or _OWNER_SCOPE_CTX.get()
+    allow_syn = cfg.get("placement_allow_synthetic")
+    if allow_syn is None:
+        allow_syn = _ALLOW_SYNTHETIC_CTX.get()
+    return str(sid), str(scope), bool(allow_syn)
+
+
 def get_or_create_placement_context(
     db: Session,
     session_id: str,
     owner_scope: Optional[str] = None,
 ) -> PlacementContext:
     scope = owner_scope or _OWNER_SCOPE_CTX.get()
-    ctx = db.query(PlacementContext).filter(PlacementContext.session_id == session_id).first()
+    effective_sid = f"{scope}:default" if (session_id == "default" and scope != "local_dev") else session_id
+    ctx = db.query(PlacementContext).filter(PlacementContext.session_id == effective_sid).first()
     if ctx:
         if ctx.user_scope and scope and ctx.user_scope != scope:
             raise PermissionError("Access denied: session belongs to a different authenticated user.")
         return ctx
     ctx = PlacementContext(
-        session_id=session_id,
+        session_id=effective_sid,
         user_scope=scope,
         active_section_ids=[],
         mandatory_conditions=[],
@@ -92,12 +105,12 @@ def _save_context_result(
 
 
 @tool
-def inspect_placement_context() -> Dict[str, Any]:
+def inspect_placement_context(config: RunnableConfig) -> Dict[str, Any]:
     """Inspect the current user's isolated placement context: active department, sections, company JD, filters, columns, and last result count."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, _ = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         return {
             "session_id": ctx.session_id,
             "active_department_id": ctx.active_department_id,
@@ -114,11 +127,11 @@ def inspect_placement_context() -> Dict[str, Any]:
 
 
 @tool
-def inspect_available_student_data() -> Dict[str, Any]:
+def inspect_available_student_data(config: RunnableConfig) -> Dict[str, Any]:
     """Inspect available institutional student data counts, departments, sections, policies, and supported query fields."""
     db = SessionLocal()
     try:
-        allow_syn = _ALLOW_SYNTHETIC_CTX.get()
+        _, _, allow_syn = _resolve_tool_scope(config)
         q = db.query(Student)
         if not allow_syn:
             q = q.filter(Student.is_synthetic == False)
@@ -162,14 +175,15 @@ def query_students_structured(
     upgrade_only: bool = False,
     incoming_min_lpa: Optional[float] = None,
     incoming_max_lpa: Optional[float] = None,
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """Query, filter, classify, deduplicate, and project canonical student records using dynamic conditions.
     Set evaluate_placement=True / unplaced_only=True / upgrade_only=True / incoming_min_lpa when placement status or package upgrade rules apply.
     """
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, allow_syn = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         res = query_and_evaluate_students(
             db,
             department_id=ctx.active_department_id,
@@ -183,7 +197,7 @@ def query_students_structured(
             sort_by=sort_by,
             sort_desc=sort_desc,
             include_confidential=False,
-            allow_synthetic=_ALLOW_SYNTHETIC_CTX.get(),
+            allow_synthetic=allow_syn,
             evaluate_placement=evaluate_placement,
             unplaced_only=unplaced_only,
             upgrade_only=upgrade_only,
@@ -205,13 +219,14 @@ def query_students_structured(
 
 
 @tool
-def retrieve_student_profile(register_number: str) -> Dict[str, Any]:
+def retrieve_student_profile(register_number: str, config: RunnableConfig = None) -> Dict[str, Any]:
     """Retrieve a single student's canonical profile, documents, and open conflicts by register number (confidential contact redacted)."""
     db = SessionLocal()
     try:
+        _, _, allow_syn = _resolve_tool_scope(config)
         reg = normalize_register_number(register_number)
         s = db.query(Student).filter(Student.register_number == reg).first()
-        if not s or (s.is_synthetic and not _ALLOW_SYNTHETIC_CTX.get()):
+        if not s or (s.is_synthetic and not allow_syn):
             return {"found": False, "error": f"Student '{reg}' not found."}
         docs = (
             db.query(StudentDocument)
@@ -259,12 +274,12 @@ def retrieve_student_profile(register_number: str) -> Dict[str, Any]:
 
 
 @tool
-def evaluate_company_fit(company_requirement_id: Optional[int] = None) -> Dict[str, Any]:
+def evaluate_company_fit(company_requirement_id: Optional[int] = None, config: RunnableConfig = None) -> Dict[str, Any]:
     """Evaluate students in the current scope against a stored CompanyRequirement (uses active JD in context if id omitted)."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, allow_syn = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         req_id = company_requirement_id or ctx.active_company_requirement_id
         if not req_id:
             latest = db.query(CompanyRequirement).order_by(CompanyRequirement.id.desc()).first()
@@ -281,7 +296,7 @@ def evaluate_company_fit(company_requirement_id: Optional[int] = None) -> Dict[s
             department_id=ctx.active_department_id,
             section_ids=ctx.active_section_ids or None,
             include_confidential=False,
-            allow_synthetic=_ALLOW_SYNTHETIC_CTX.get(),
+            allow_synthetic=allow_syn,
         )
         ctx.active_company_requirement_id = req.id
         _save_context_result(
@@ -297,14 +312,14 @@ def evaluate_company_fit(company_requirement_id: Optional[int] = None) -> Dict[s
 
 
 @tool
-def search_skill_and_project_evidence(required_terms: List[str]) -> Dict[str, Any]:
+def search_skill_and_project_evidence(required_terms: List[str], config: RunnableConfig = None) -> Dict[str, Any]:
     """Search and classify supporting technical/project/internship evidence for students in scope."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, allow_syn = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         q = db.query(Student)
-        if not _ALLOW_SYNTHETIC_CTX.get():
+        if not allow_syn:
             q = q.filter(Student.is_synthetic == False)
         if ctx.active_department_id is not None:
             q = q.filter(Student.department_id == ctx.active_department_id)
@@ -329,13 +344,14 @@ def search_skill_and_project_evidence(required_terms: List[str]) -> Dict[str, An
 
 
 @tool
-def inspect_github_for_student(register_number: str) -> Dict[str, Any]:
+def inspect_github_for_student(register_number: str, config: RunnableConfig = None) -> Dict[str, Any]:
     """Fetch public GitHub repository metadata for a student (only use when project/GitHub inspection is needed)."""
     db = SessionLocal()
     try:
+        _, _, allow_syn = _resolve_tool_scope(config)
         reg = normalize_register_number(register_number)
         s = db.query(Student).filter(Student.register_number == reg).first()
-        if not s or (s.is_synthetic and not _ALLOW_SYNTHETIC_CTX.get()):
+        if not s or (s.is_synthetic and not allow_syn):
             return {"success": False, "error": f"Student '{reg}' not found."}
         return fetch_github_profile_evidence(db, s, actor="placement_agent")
     finally:
@@ -375,12 +391,12 @@ def detect_student_conflicts() -> Dict[str, Any]:
 
 
 @tool
-def validate_current_placement_dataset() -> Dict[str, Any]:
+def validate_current_placement_dataset(config: RunnableConfig = None) -> Dict[str, Any]:
     """Independently validate the current result set in placement context (uniqueness, freshness, mandatory constraints)."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, allow_syn = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         return validate_placement_result(
             db,
             rows=list(ctx.last_result_snapshot or []),
@@ -388,7 +404,7 @@ def validate_current_placement_dataset() -> Dict[str, Any]:
             mandatory_conditions=list(ctx.mandatory_conditions or []),
             expected_dataset_hash=ctx.dataset_version_hash,
             include_confidential=False,
-            allow_synthetic=_ALLOW_SYNTHETIC_CTX.get(),
+            allow_synthetic=allow_syn,
             department_id=ctx.active_department_id,
         )
     finally:
@@ -396,12 +412,12 @@ def validate_current_placement_dataset() -> Dict[str, Any]:
 
 
 @tool
-def reset_placement_context() -> Dict[str, Any]:
+def reset_placement_context(config: RunnableConfig = None) -> Dict[str, Any]:
     """Reset request-specific filters, columns, and cached result in the current placement session."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, _ = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         ctx.mandatory_conditions = []
         ctx.preferred_conditions = []
         ctx.requested_columns = list(DEFAULT_COLUMNS)
@@ -420,13 +436,14 @@ def reset_placement_context() -> Dict[str, Any]:
 
 
 @tool
-def retrieve_student_offers(register_number: str) -> Dict[str, Any]:
+def retrieve_student_offers(register_number: str, config: RunnableConfig = None) -> Dict[str, Any]:
     """Retrieve a student's placement offer history, active offer count, and highest comparable LPA."""
     db = SessionLocal()
     try:
+        _, _, allow_syn = _resolve_tool_scope(config)
         reg = normalize_register_number(register_number)
         s = db.query(Student).filter(Student.register_number == reg).first()
-        if not s or (s.is_synthetic and not _ALLOW_SYNTHETIC_CTX.get()):
+        if not s or (s.is_synthetic and not allow_syn):
             return {"found": False, "error": f"Student '{reg}' not found."}
         offers = db.query(PlacementOffer).filter(PlacementOffer.student_id == s.id).order_by(PlacementOffer.id).all()
         summary = derive_student_placement_status(db, s)
@@ -486,12 +503,12 @@ def inspect_placement_policy() -> Dict[str, Any]:
 
 
 @tool
-def interpret_company_communication(raw_text: str, communication_type: str = "announcement") -> Dict[str, Any]:
+def interpret_company_communication(raw_text: str, communication_type: str = "announcement", config: RunnableConfig = None) -> Dict[str, Any]:
     """Parse an unstructured company email, WhatsApp message, or announcement and set it as active requirement in context."""
     db = SessionLocal()
     try:
-        sid = _SESSION_ID_CTX.get()
-        ctx = get_or_create_placement_context(db, sid)
+        sid, scope, _ = _resolve_tool_scope(config)
+        ctx = get_or_create_placement_context(db, sid, owner_scope=scope)
         req = parse_company_requirement(db, raw_text, communication_type=communication_type, actor="placement_agent")
         ctx.active_company_requirement_id = req.id
         db.commit()

@@ -183,6 +183,41 @@ def test_duplicate_database_path_guard(monkeypatch):
         verify_independent_database_paths()
 
 
+def test_p0_placement_tool_threadpool_session_ownership(orch_client, monkeypatch):
+    """Regression test for P0: LangGraph ToolNode threadpool must preserve authenticated owner_scope."""
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.placement.tools import inspect_placement_context, query_students_structured
+
+    c, _tt_db, _pl_db = orch_client
+    monkeypatch.setattr("backend.config.settings.ENVIRONMENT", "production")
+    monkeypatch.setattr("backend.config.settings.APP_AUTH_TOKEN", "prod-tok-xyz")
+
+    # Authenticate and initialize session via HTTP
+    r_ctx = c.get(
+        "/api/placement/context?session_id=orch-p0-reg",
+        headers={"Authorization": "Bearer prod-tok-xyz"},
+    )
+    assert r_ctx.status_code == 200
+
+    # Derive the exact server-side owner_scope
+    from backend.main import _resolve_token_identity
+    _, owner_scope = _resolve_token_identity("prod-tok-xyz")
+
+    # Simulate LangGraph ToolNode executing inside a fresh ThreadPoolExecutor worker thread
+    cfg = {
+        "configurable": {
+            "placement_session_id": "orch-p0-reg",
+            "placement_owner_scope": owner_scope,
+            "placement_allow_synthetic": False,
+        }
+    }
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        res1 = ex.submit(inspect_placement_context.invoke, {}, config=cfg).result()
+        assert res1["session_id"] == "orch-p0-reg"
+        res2 = ex.submit(query_students_structured.invoke, {}, config=cfg).result()
+        assert res2["matched_count"] == 0
+
+
 def test_placement_degraded_does_not_break_timetable(orch_client, monkeypatch):
     c, _tt_db, _pl_db = orch_client
     monkeypatch.setattr("backend.placement.database.check_placement_db_health", lambda: "unavailable")

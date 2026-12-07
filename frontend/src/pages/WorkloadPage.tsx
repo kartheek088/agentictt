@@ -10,6 +10,7 @@ export const WorkloadPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [editDay, setEditDay] = useState(5);
   const [editWeek, setEditWeek] = useState(20);
   const [editConsec, setEditConsec] = useState(2);
@@ -94,14 +95,16 @@ export const WorkloadPage: React.FC = () => {
                         {f.designation}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 text-slate-300">
+                    <td className="px-3 py-2.5 text-slate-300 space-y-0.5">
                       <div>
-                        <span className="font-semibold text-slate-100">{f.allocated_periods}</span>{' '}
-                        <span className="text-slate-500">/ {f.declared_workload_hours || '—'}h decl</span>
+                        <span className="text-slate-400">Allocated:</span>{' '}
+                        <span className="font-semibold text-slate-100">{f.allocated_periods} hrs/wk</span>
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        {f.lab_periods} lab • {f.remaining_weekly_capacity} rem
+                        Declared: {f.declared_workload_hours || '—'} hrs/wk • Remaining:{' '}
+                        <span className="text-slate-200 font-medium">{f.remaining_weekly_capacity} hrs</span>
                       </div>
+                      <div className="text-[11px] text-slate-500">{f.lab_periods} lab hrs</div>
                     </td>
                     <td className="px-3 py-2.5 font-mono text-[11px] text-slate-300">
                       {editingId === f.faculty_id ? (
@@ -215,7 +218,18 @@ export const WorkloadPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-[11px] text-slate-400 max-w-xs">
-                      <div className="line-clamp-2">{f.responsibilities || '—'}</div>
+                      <div className={expandedId === f.faculty_id ? '' : 'line-clamp-2'}>
+                        {f.responsibilities || '—'}
+                      </div>
+                      {f.responsibilities && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedId(expandedId === f.faculty_id ? null : f.faculty_id)}
+                          className="mt-1 text-[10px] text-indigo-400 hover:text-indigo-300 underline"
+                        >
+                          {expandedId === f.faculty_id ? 'Hide details' : 'View full details'}
+                        </button>
+                      )}
                       {f.external_commitments.length > 0 && (
                         <div className="mt-1 text-amber-300/90">
                           External: {f.external_commitments.map((e) => `${e.department} Sem ${e.semester} (${e.hours}h)`).join(', ')}

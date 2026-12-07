@@ -50,7 +50,6 @@ const UNIFIED_EXAMPLES = [
 export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
   departments,
   aiAvailable,
-  onNavigate,
   onTimetableChanged,
 }) => {
   const [mode, setMode] = useState<OrchestratorMode>('auto');
@@ -145,46 +144,45 @@ export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
           </h1>
           <p className="text-[11px] text-slate-400">
             Central Orchestrator •{' '}
-            {agents.map((a) => `${a.name}: ${a.available ? 'Ready' : a.status_note}`).join(' • ') ||
+            {agents.map((a) => `${a.name}: ${a.status_note || (a.available ? 'ready' : 'unavailable')}`).join(' • ') ||
               `AI: ${aiAvailable ? 'Ready' : 'Deterministic mode'}`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-md border border-slate-800 bg-slate-900 p-0.5 text-xs">
+          <div
+            role="radiogroup"
+            aria-label="Agent routing mode"
+            className="flex rounded-md border border-slate-800 bg-slate-900 p-0.5 text-xs"
+          >
             {(
               [
                 ['auto', 'Auto', Sparkles],
                 ['timetable', 'Timetable', CalendarDays],
                 ['placement', 'Placement', Briefcase],
               ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                onClick={() => setMode(id)}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium transition-colors ${
-                  mode === id ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
+            ).map(([id, label, Icon]) => {
+              const selected = mode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setMode(id)}
+                  className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium transition-colors ${
+                    selected ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           <button
-            onClick={() => onNavigate('workspace')}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-          >
-            Timetable Workspace
-          </button>
-          <button
-            onClick={() => onNavigate('placement')}
-            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-          >
-            Placement Workspace
-          </button>
-          <button
+            type="button"
             onClick={handleReset}
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
           >
@@ -196,14 +194,15 @@ export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
 
       <div className="flex-1 overflow-y-auto p-5 max-w-4xl w-full mx-auto space-y-4">
         {messages.length === 0 ? (
-          <div className="space-y-4 pt-4">
+          <div className="flex h-full flex-col justify-end space-y-3 pb-2">
             <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-300 leading-relaxed">
-              Ask any scheduling or placement question in <strong>Auto</strong> mode and the Central Orchestrator will route it to the <strong>Timetable Agent</strong> or <strong>Placement Agent</strong> while keeping their databases and contexts strictly isolated.
+              Ask any scheduling or placement question in <strong>{mode.toUpperCase()}</strong> mode. The Central Orchestrator routes requests to the <strong>Timetable Agent</strong> or <strong>Placement Agent</strong> while keeping their databases and contexts strictly isolated.
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {UNIFIED_EXAMPLES.map((ex) => (
                 <button
                   key={ex}
+                  type="button"
                   onClick={() => handleSend(ex)}
                   className="rounded-md border border-slate-800 bg-slate-900/40 p-3 text-left text-xs text-slate-300 hover:border-indigo-500/50 hover:bg-slate-900"
                 >
@@ -302,8 +301,10 @@ export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
             className="flex-1 resize-none rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
           />
           <button
+            type="button"
             onClick={() => handleSend()}
             disabled={sending || !input.trim()}
+            aria-label="Send message"
             className="rounded-md bg-indigo-600 p-2.5 text-white hover:bg-indigo-500 disabled:opacity-40"
           >
             <Send className="h-4 w-4" />

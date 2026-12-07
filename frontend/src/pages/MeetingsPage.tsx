@@ -158,58 +158,90 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ faculty, rooms, onRe
           <Search className="h-3.5 w-3.5 text-indigo-400" />
           <span>Find Common Meeting Slot ({selectedAttendeeIds.length} Faculty Selected)</span>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Meeting title"
-            className="flex-1 min-w-[200px] rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
-          />
-          <select
-            value={attendeeScope}
-            onChange={(e) => setAttendeeScope(e.target.value as 'all' | 'hod' | 'custom')}
-            className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
-          >
-            <option value="all">All Department Faculty ({faculty.length})</option>
-            <option value="hod">HOD & Class Advisors</option>
-            <option value="custom">Custom Selection</option>
-          </select>
-          <select
-            value={selectedRoomId}
-            onChange={(e) => setSelectedRoomId(e.target.value ? Number(e.target.value) : '')}
-            className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
-          >
-            <option value="">No Classroom Needed</option>
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                Room: {r.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={day}
-            onChange={(e) => setDay(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
-          >
-            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <select
-            value={durationMinutes}
-            onChange={(e) => setDurationMinutes(Number(e.target.value))}
-            className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
-          >
-            <option value={45}>45 min (1 period)</option>
-            <option value={60}>60 min (1 hour)</option>
-            <option value={90}>90 min (2 periods)</option>
-          </select>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label htmlFor="meeting-title" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Meeting Title *
+            </label>
+            <input
+              id="meeting-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Department Faculty Review Meeting"
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+            />
+          </div>
+          <div>
+            <label htmlFor="meeting-attendees" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Attendees
+            </label>
+            <select
+              id="meeting-attendees"
+              value={attendeeScope}
+              onChange={(e) => setAttendeeScope(e.target.value as 'all' | 'hod' | 'custom')}
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
+            >
+              <option value="all">All Department Faculty ({faculty.length})</option>
+              <option value="hod">HOD & Class Advisors</option>
+              <option value="custom">Custom Selection</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="meeting-room" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Room
+            </label>
+            <select
+              id="meeting-room"
+              value={selectedRoomId}
+              onChange={(e) => setSelectedRoomId(e.target.value ? Number(e.target.value) : '')}
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
+            >
+              <option value="">No Classroom Needed</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  Room: {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="meeting-day" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Day
+            </label>
+            <select
+              id="meeting-day"
+              value={day}
+              onChange={(e) => setDay(e.target.value)}
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
+            >
+              {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="meeting-duration" className="block text-[11px] font-medium text-slate-300 mb-1">
+              Duration
+            </label>
+            <select
+              id="meeting-duration"
+              value={durationMinutes}
+              onChange={(e) => setDurationMinutes(Number(e.target.value))}
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200"
+            >
+              <option value={45}>45 min (1 period)</option>
+              <option value={60}>60 min (1 hour)</option>
+              <option value={90}>90 min (2 periods)</option>
+            </select>
+          </div>
+        </div>
+        <div className="flex justify-end">
           <button
             onClick={handleSearchCommon}
             disabled={searching}
-            className="rounded-md bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="rounded-md bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             {searching ? 'Searching...' : 'Search Common Slots'}
           </button>

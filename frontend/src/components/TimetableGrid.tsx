@@ -101,12 +101,12 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/60">
+    <div className="space-y-3 min-w-0">
+      <div className="w-full overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/60">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-slate-800 bg-slate-900">
-              <th className="w-24 px-3 py-2 font-semibold text-slate-300 border-r border-slate-800">
+              <th className="sticky left-0 z-20 w-24 bg-slate-900 px-3 py-2 font-semibold text-slate-300 border-r border-slate-800">
                 Day
               </th>
               {columns.map((col, idx) =>
@@ -137,7 +137,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           <tbody className="divide-y divide-slate-800/80">
             {days.map((day, dayIdx) => (
               <tr key={day} className="hover:bg-slate-900/40">
-                <td className="px-3 py-2 font-medium text-slate-200 border-r border-slate-800 bg-slate-900/40">
+                <td className="sticky left-0 z-10 bg-slate-900 px-3 py-2 font-medium text-slate-200 border-r border-slate-800">
                   {day}
                 </td>
                 {columns.map((col, colIdx) => {

@@ -14,6 +14,7 @@ __pycache__
 
 backend/.venv
 backend/tests
+backend/uploads
 backend/__pycache__
 backend/**/__pycache__
 

@@ -26,8 +26,9 @@ class OrchestratorChatRequest(BaseModel):
 
 
 @router.get("/agents")
-def list_registered_agents():
-    return {"agents": default_registry.list_agents()}
+def list_registered_agents(request: Request):
+    perms = getattr(request.state, "permissions", None)
+    return {"agents": default_registry.list_agents(user_permissions=perms)}
 
 
 @router.post("/chat")

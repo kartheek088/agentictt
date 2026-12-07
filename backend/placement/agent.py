@@ -158,10 +158,17 @@ def run_placement_chat_turn(
         result = agent.invoke(
             {"messages": [{"role": "user", "content": ctx_summary}]},
             config={
-                "configurable": {"thread_id": f"placement:{session_id}"},
+                "configurable": {
+                    "thread_id": f"placement:{owner_scope}:{session_id}",
+                    "placement_session_id": session_id,
+                    "placement_owner_scope": owner_scope,
+                    "placement_allow_synthetic": allow_synthetic,
+                },
                 "recursion_limit": max(4, int(settings.AGENT_MAX_ITERATIONS)),
             },
         )
+    except PermissionError:
+        raise
     except Exception as exc:
         err_msg = str(exc)
         for secret in (settings.GOOGLE_API_KEY, settings.OPENROUTER_API_KEY):
