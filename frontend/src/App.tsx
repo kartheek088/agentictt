@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Sidebar } from './layouts/Sidebar';
 import { OverviewPage } from './pages/OverviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -48,8 +49,23 @@ export function App() {
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(true);
   const [authTokenInput, setAuthTokenInput] = useState('');
+  const [showAuthToken, setShowAuthToken] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [visitedPages, setVisitedPages] = useState<Set<NavPage>>(() => new Set(['assistant']));
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore network errors on logout
+    }
+    setAuthenticated(false);
+    setAuthTokenInput('');
+    setShowAuthToken(false);
+    setVisitedPages(new Set(['assistant']));
+    setActivePage('assistant');
+    setActiveTimetable(null);
+  };
 
   const handleSelectPage = (page: NavPage) => {
     setActivePage(page);
@@ -173,19 +189,29 @@ export function App() {
             <label htmlFor="auth-token-input" className="block text-[11px] font-medium text-slate-300 mb-1">
               Access Token
             </label>
-            <input
-              id="auth-token-input"
-              type="password"
-              value={authTokenInput}
-              onChange={(e) => {
-                setAuthTokenInput(e.target.value);
-                if (authError) setAuthError(null);
-              }}
-              aria-invalid={Boolean(authError)}
-              aria-describedby={authError ? 'auth-token-error' : undefined}
-              placeholder="Paste deployment access token"
-              className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                id="auth-token-input"
+                type={showAuthToken ? 'text' : 'password'}
+                value={authTokenInput}
+                onChange={(e) => {
+                  setAuthTokenInput(e.target.value);
+                  if (authError) setAuthError(null);
+                }}
+                aria-invalid={Boolean(authError)}
+                aria-describedby={authError ? 'auth-token-error' : undefined}
+                placeholder="Paste deployment access token"
+                className="w-full rounded-md border border-slate-700 bg-slate-950 pl-3 pr-9 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAuthToken((v) => !v)}
+                aria-label={showAuthToken ? 'Hide access token' : 'Show access token'}
+                className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-200"
+              >
+                {showAuthToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
           <button
             type="submit"
@@ -205,6 +231,8 @@ export function App() {
         onSelectPage={handleSelectPage}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((c) => !c)}
+        showLogout={authRequired}
+        onLogout={handleLogout}
       />
 
       <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto flex flex-col">

@@ -18,6 +18,7 @@ from backend.seed import seed_database
 
 _GENERAL_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 _EXPENSIVE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_LOGIN_FAIL_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 _PUBLIC_API_PATHS = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
 
 
@@ -70,14 +71,11 @@ def _resolve_token_identity(provided: str) -> tuple[list[str], str] | None:
     pl_tok = (settings.PLACEMENT_AUTH_TOKEN or "").strip()
 
     if app_tok and hmac.compare_digest(tok, app_tok):
-        scope = "user_" + hashlib.sha256(f"app:{tok}".encode()).hexdigest()[:12]
-        return ["timetable", "placement"], scope
+        return ["timetable", "placement"], "shared_admin"
     if tt_tok and hmac.compare_digest(tok, tt_tok):
-        scope = "user_" + hashlib.sha256(f"tt:{tok}".encode()).hexdigest()[:12]
-        return ["timetable"], scope
+        return ["timetable"], "shared_timetable"
     if pl_tok and hmac.compare_digest(tok, pl_tok):
-        scope = "user_" + hashlib.sha256(f"pl:{tok}".encode()).hexdigest()[:12]
-        return ["placement"], scope
+        return ["placement"], "shared_placement"
     return None
 
 
@@ -207,15 +205,33 @@ def auth_status(request: Request):
 
 
 @app.post("/api/auth/login")
-def auth_login(payload: _LoginRequest):
+def auth_login(payload: _LoginRequest, request: Request):
     if settings.is_production and not settings.is_auth_configured:
         return JSONResponse(status_code=503, content={"detail": "Authentication is not configured for production."})
     if not settings.is_auth_configured and settings.ALLOW_UNAUTHENTICATED_LOCAL:
         return {"authenticated": True, "auth_required": False, "permissions": ["timetable", "placement"]}
+
+    ip = _client_ip(request)
+    now = time.monotonic()
+    cutoff = now - 60.0
+    if len(_LOGIN_FAIL_BUCKETS) > 2000:
+        _LOGIN_FAIL_BUCKETS.clear()
+    fail_q = _LOGIN_FAIL_BUCKETS[ip]
+    while fail_q and fail_q[0] < cutoff:
+        fail_q.popleft()
+    if len(fail_q) >= 5:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many failed sign-in attempts. Please wait a minute before retrying."},
+        )
+
     tok = payload.token.strip()
     identity = _resolve_token_identity(tok)
     if identity is None:
+        fail_q.append(now)
         return JSONResponse(status_code=401, content={"detail": "Invalid access token"})
+
+    fail_q.clear()
     perms, _scope = identity
     resp = JSONResponse(content={"authenticated": True, "auth_required": True, "permissions": perms})
     resp.set_cookie(

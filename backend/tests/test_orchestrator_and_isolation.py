@@ -183,6 +183,46 @@ def test_duplicate_database_path_guard(monkeypatch):
         verify_independent_database_paths()
 
 
+def test_token_rotation_invalidates_old_session_and_preserves_placement_context(orch_client, monkeypatch):
+    c, _tt_db, _pl_db = orch_client
+    from backend.main import _LOGIN_FAIL_BUCKETS
+    _LOGIN_FAIL_BUCKETS.clear()
+
+    monkeypatch.setattr("backend.config.settings.ENVIRONMENT", "production")
+    monkeypatch.setattr("backend.config.settings.APP_AUTH_TOKEN", "old-passphrase-1")
+    monkeypatch.setattr("backend.config.settings.TIMETABLE_AUTH_TOKEN", "")
+    monkeypatch.setattr("backend.config.settings.PLACEMENT_AUTH_TOKEN", "")
+
+    # 1. Brute-force login rate limit (5 failed attempts -> 429 on 6th)
+    for _ in range(5):
+        r_bad = c.post("/api/auth/login", json={"token": "wrong-pass"})
+        assert r_bad.status_code == 401
+    r_rl = c.post("/api/auth/login", json={"token": "wrong-pass"})
+    assert r_rl.status_code == 429
+
+    # 2. Successful login over HTTPS sets Secure cookie & creates placement context
+    _LOGIN_FAIL_BUCKETS.clear()
+    with TestClient(app, base_url="https://testserver") as https_c:
+        r_ok = https_c.post("/api/auth/login", json={"token": "old-passphrase-1"})
+        assert r_ok.status_code == 200
+        r_ctx1 = https_c.get("/api/placement/context?session_id=rot-sess-1")
+        assert r_ctx1.status_code == 200
+
+        # 3. Rotate APP_AUTH_TOKEN -> old cookie is immediately invalidated (401)
+        monkeypatch.setattr("backend.config.settings.APP_AUTH_TOKEN", "new-strong-passphrase-2")
+        assert https_c.get("/api/placement/context?session_id=rot-sess-1").status_code == 401
+
+        # 4. Re-login with new token -> previous PlacementContext remains accessible (no false 403!)
+        r_ok2 = https_c.post("/api/auth/login", json={"token": "new-strong-passphrase-2"})
+        assert r_ok2.status_code == 200
+        r_ctx2 = https_c.get("/api/placement/context?session_id=rot-sess-1")
+        assert r_ctx2.status_code == 200
+
+        # 5. Logout clears session
+        assert https_c.post("/api/auth/logout").status_code == 200
+        assert https_c.get("/api/placement/context?session_id=rot-sess-1").status_code == 401
+
+
 def test_p0_placement_tool_threadpool_session_ownership(orch_client, monkeypatch):
     """Regression test for P0: LangGraph ToolNode threadpool must preserve authenticated owner_scope."""
     from concurrent.futures import ThreadPoolExecutor

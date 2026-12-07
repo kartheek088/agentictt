@@ -8,6 +8,7 @@ import {
   BarChart3,
   CalendarClock,
   Briefcase,
+  LogOut,
 } from 'lucide-react';
 import type { NavPage } from '../types';
 
@@ -16,6 +17,8 @@ interface SidebarProps {
   onSelectPage: (page: NavPage) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  showLogout?: boolean;
+  onLogout?: () => void;
 }
 
 const NAV_ITEMS: { id: NavPage; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -32,6 +35,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectPage,
   collapsed,
   onToggleCollapse,
+  showLogout,
+  onLogout,
 }) => {
   return (
     <aside
@@ -81,6 +86,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
+
+      {showLogout && onLogout && (
+        <div className="border-t border-slate-800 p-2">
+          <button
+            type="button"
+            onClick={onLogout}
+            title={collapsed ? 'Sign Out' : undefined}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium text-slate-400 hover:bg-slate-800/70 hover:text-slate-100 transition-colors"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Sign Out</span>}
+          </button>
+        </div>
+      )}
 
       {!collapsed && (
         <div className="border-t border-slate-800 p-3 text-[11px] text-slate-500">

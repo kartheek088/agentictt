@@ -64,6 +64,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ token }),
     }),
+  logout: () =>
+    request<{ authenticated: boolean }>('/auth/logout', {
+      method: 'POST',
+    }),
   getContext: () => request<AppContextData>('/context'),
   updateContext: (data: { active_department_id?: number; active_section_ids?: number[] }) =>
     request<AppContextData>('/context', { method: 'PUT', body: JSON.stringify(data) }),
