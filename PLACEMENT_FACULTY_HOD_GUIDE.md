@@ -68,3 +68,20 @@ When a validated dataset appears on the right:
 - Check **Separate Excel Sheets** if you want separate tabs per classification group alongside the `Consolidated` sheet.
 - Click **Export Excel** or **Export CSV** (all exports are checked for uniqueness, freshness, and formula-injection safety).
 - Click **Reset Context** to clear active filters and start a fresh query.
+
+---
+
+## 6. Placement Constraints & Data Integrity Rules
+
+### System-Level Hard Constraints (Always Enforced)
+- **Zero fabrication:** The system never invents student records, CGPA, percentages, arrears, skills, projects, offers, or compensation.
+- **Zero unintended duplicates:** Canonical `register_number` prevents duplicate students; `offer_uid` prevents duplicate offers; SHA-256 hashing prevents duplicate unchanged resume uploads; exports guarantee unique student rows per sheet.
+- **Conflict preservation:** Conflicting academic marks or placement statuses are flagged in **Open Data Conflicts** rather than silently overwritten.
+- **No silent conversions or assumptions:** CGPA-to-percentage conversion is applied only if configured in **Policy**. Missing values are marked **Insufficient information / Requires review** rather than treated as eligible or zero.
+- **Security & privacy:** Confidential contact fields (`email`, `phone`) are redacted by default; spreadsheet formula injection (`=`, `+`, `-`, `@`) is escaped; untrusted text in resumes/JDs cannot override system rules; live LinkedIn scraping is disabled.
+
+### Request, Policy & Preference Hierarchy
+1. **Company & Institutional Policies:** Mandatory company restrictions (such as *unplaced students only*) and configured **Policy** limits (max offers per student, strict package upgrade rules, internship stipend vs full-time CTC separation) are enforced deterministically.
+2. **Dynamic Request Conditions:** Thresholds you specify (CGPA, %, arrears, batch, required skills) apply strictly to that request—never hardcoded globally.
+3. **Soft Preferences:** Preferred skills, internships, or certifications rank matching candidates higher without excluding students who meet all mandatory criteria.
+

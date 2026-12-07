@@ -58,3 +58,23 @@ Welcome to **Chronos Academic**. This guide explains how Faculty and Heads of De
    - **Consecutive Theory** status.
    - **Meetings** and **Responsibilities & External Commitments** (click **View full details** on any row to expand).
 2. Click the edit icon on any row to adjust daily, weekly, or consecutive theory limits before regenerating.
+
+---
+
+## 6. Timetable Constraints & Validation Rules
+
+Every generated timetable is solved by **Google OR-Tools CP-SAT** and checked by an **Independent Deterministic Validator** before saving.
+
+### Hard Constraints (Always Enforced)
+- **Zero clashes:** No faculty member, classroom, laboratory, or student section/subgroup (`Batch 1` / `Batch 2`) can be double-booked in the same period.
+- **Laboratory blocks:** Practical/lab courses are scheduled as continuous multi-period blocks (such as 4-period labs) with appropriate lab room assignment.
+- **Faculty workload limits:** Daily (`max_periods_per_day`) and weekly (`max_periods_per_week`) teaching limits are enforced across all batches.
+- **Faculty & HOD meetings:** Scheduled meetings reserve the selected faculty and room so classes are not placed over them.
+- **Custom constraints:** Faculty unavailability, subject day/period locks, and room unavailability rules added via **Constraints** or chat are enforced strictly.
+- **Infeasibility protection:** If a request is mathematically impossible (for example, forcing 5 periods into 1 slot), the solver rejects it truthfully and keeps the previous valid timetable active.
+
+### Soft Preferences (Optimized When Possible)
+- **Consecutive theory limit:** Avoids excessive back-to-back theory classes for faculty (default max 2 consecutive theory periods).
+- **Balanced daily distribution:** Spreads teaching hours evenly across Monday–Friday.
+- **Minimum disruption:** When regenerating around meetings or repairs, preserves existing valid placements where possible.
+
