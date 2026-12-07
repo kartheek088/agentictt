@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { TimetableGrid } from '../components/TimetableGrid';
+import { MarkdownContent } from '../components/MarkdownContent';
 import type {
   AcademicConfig,
   Allocation,
@@ -270,35 +271,53 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                     className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[92%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                      className={`max-w-[94%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed ${
                         m.role === 'user'
-                          ? 'bg-indigo-600/25 border border-indigo-500/30 text-slate-100'
+                          ? 'whitespace-pre-wrap bg-indigo-600/25 border border-indigo-500/30 text-slate-100'
                           : m.error
                           ? 'bg-rose-950/40 border border-rose-800/50 text-rose-200'
                           : 'bg-slate-900 border border-slate-800 text-slate-200'
                       }`}
                     >
                       {m.tool_executions && m.tool_executions.length > 0 && (
-                        <div className="mb-2 space-y-1 border-b border-slate-800 pb-2">
-                          {m.tool_executions.map((te, idx) => (
-                            <div
-                              key={`${te.tool_name}-${idx}`}
-                              className="flex items-start gap-1.5 text-[11px] text-slate-400"
-                            >
-                              <Wrench
-                                className={`h-3 w-3 mt-0.5 shrink-0 ${
-                                  te.status === 'success' ? 'text-emerald-400' : 'text-rose-400'
-                                }`}
-                              />
-                              <span>
-                                <span className="font-mono text-slate-300">{te.tool_name}</span>:{' '}
-                                {te.summary}
+                        <details className="mb-2.5 rounded border border-slate-800/80 bg-slate-950/50 px-2.5 py-1.5 text-[11px] text-slate-400">
+                          <summary className="cursor-pointer select-none flex items-center gap-1.5 text-slate-300 hover:text-white">
+                            <Wrench
+                              className={`h-3 w-3 shrink-0 ${
+                                m.tool_executions.every((te) => te.status === 'success')
+                                  ? 'text-emerald-400'
+                                  : 'text-amber-400'
+                              }`}
+                            />
+                            <span>
+                              Used {m.tool_executions.length} tool{m.tool_executions.length > 1 ? 's' : ''}:{' '}
+                              <span className="font-mono text-slate-400">
+                                {m.tool_executions.map((te) => te.tool_name).join(', ')}
                               </span>
-                            </div>
-                          ))}
-                        </div>
+                            </span>
+                          </summary>
+                          <div className="mt-2 space-y-1.5 border-t border-slate-800/80 pt-1.5">
+                            {m.tool_executions.map((te, idx) => (
+                              <div key={`${te.tool_name}-${idx}`} className="flex items-start gap-1.5">
+                                <Wrench
+                                  className={`h-3 w-3 mt-0.5 shrink-0 ${
+                                    te.status === 'success' ? 'text-emerald-400' : 'text-rose-400'
+                                  }`}
+                                />
+                                <span className="break-all">
+                                  <span className="font-mono text-slate-300">{te.tool_name}</span>:{' '}
+                                  {te.summary}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
                       )}
-                      {m.content}
+                      {m.role === 'assistant' && !m.error ? (
+                        <MarkdownContent content={m.content} />
+                      ) : (
+                        m.content
+                      )}
                     </div>
                     <span className="mt-1 text-[10px] text-slate-500">{m.timestamp}</span>
                   </div>
