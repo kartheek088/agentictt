@@ -213,7 +213,7 @@ def run_placement_chat_turn(
                 ).strip()
 
     db.expire_all()
-    ctx = get_or_create_placement_context(db, session_id)
+    ctx = get_or_create_placement_context(db, session_id, owner_scope=owner_scope)
     hist = list(ctx.execution_history or [])
     hist.append({
         "prompt": message[:250],

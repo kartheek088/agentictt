@@ -217,6 +217,35 @@ def test_p0_placement_tool_threadpool_session_ownership(orch_client, monkeypatch
         res2 = ex.submit(query_students_structured.invoke, {}, config=cfg).result()
         assert res2["matched_count"] == 0
 
+    # Also test full run_placement_chat_turn post-invoke context refresh with authenticated owner_scope
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    from backend.placement.agent import run_placement_chat_turn
+    from backend.placement.tools import PLACEMENT_AGENT_TOOLS
+
+    class FakeToolLLM(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    fake_agent = create_agent(
+        model=FakeToolLLM(messages=iter([
+            AIMessage(content="", tool_calls=[{"name": "inspect_placement_context", "args": {}, "id": "c1"}]),
+            AIMessage(content="Checked placement context."),
+        ])),
+        tools=PLACEMENT_AGENT_TOOLS,
+    )
+    monkeypatch.setattr("backend.placement.agent.get_placement_agent", lambda: fake_agent)
+    monkeypatch.setattr("backend.config.settings.OPENROUTER_API_KEY", "dummy-key-for-test")
+    turn_res = run_placement_chat_turn(
+        _pl_db,
+        session_id="orch-p0-e2e",
+        message="Inspect context",
+        owner_scope=owner_scope,
+    )
+    assert turn_res["reply"] == "Checked placement context."
+    assert turn_res.get("error") is None
+
 
 def test_placement_degraded_does_not_break_timetable(orch_client, monkeypatch):
     c, _tt_db, _pl_db = orch_client
