@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
-  Wrench,
   Github,
   Plus,
   RefreshCw,
@@ -659,22 +658,6 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({ aiAvailable }) => 
                           : 'bg-slate-900 border border-slate-800 text-slate-200'
                       }`}
                     >
-                      {m.tool_executions && m.tool_executions.length > 0 && (
-                        <details className="mb-2 rounded border border-slate-800 bg-slate-950/50 px-2 py-1 text-[11px] text-slate-400">
-                          <summary className="cursor-pointer select-none flex items-center gap-1.5 text-slate-300">
-                            <Wrench className="h-3 w-3 text-emerald-400" />
-                            Used {m.tool_executions.length} tool(s):{' '}
-                            <span className="font-mono">{m.tool_executions.map((t) => t.tool_name).join(', ')}</span>
-                          </summary>
-                          <div className="mt-1.5 space-y-1 border-t border-slate-800 pt-1">
-                            {m.tool_executions.map((te, idx) => (
-                              <div key={idx}>
-                                <span className="font-mono text-slate-300">{te.tool_name}</span>: {te.summary}
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      )}
                       {m.role === 'assistant' ? <MarkdownContent content={m.content} /> : m.content}
                     </div>
                     <span className="mt-1 text-[10px] text-slate-500">{m.timestamp}</span>
