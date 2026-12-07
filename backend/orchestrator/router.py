@@ -34,13 +34,22 @@ _PLACEMENT_CONCEPTS = (
 )
 
 
-def _get_routing_state(session_id: str) -> Dict[str, Any]:
+def _get_routing_state(session_id: str, owner_scope: str = "local_dev") -> Dict[str, Any]:
     if len(_ROUTING_SESSIONS) > 1000:
         _ROUTING_SESSIONS.clear()
-    return _ROUTING_SESSIONS.setdefault(session_id, {"last_agent": None, "turns": 0})
+    existing = _ROUTING_SESSIONS.get(session_id)
+    if existing:
+        if existing.get("owner_scope") and owner_scope and existing["owner_scope"] != owner_scope:
+            raise PermissionError("Access denied: routing session belongs to another user.")
+        return existing
+    _ROUTING_SESSIONS[session_id] = {"last_agent": None, "turns": 0, "owner_scope": owner_scope}
+    return _ROUTING_SESSIONS[session_id]
 
 
-def reset_routing_state(session_id: str) -> None:
+def reset_routing_state(session_id: str, owner_scope: str = "local_dev") -> None:
+    existing = _ROUTING_SESSIONS.get(session_id)
+    if existing and existing.get("owner_scope") and owner_scope and existing["owner_scope"] != owner_scope:
+        raise PermissionError("Access denied: cannot reset another user's session.")
     _ROUTING_SESSIONS.pop(session_id, None)
 
 
@@ -49,10 +58,16 @@ def _deterministic_intent(message: str, last_agent: Optional[str]) -> Dict[str, 
     tt_hits = sum(1 for c in _TIMETABLE_CONCEPTS if re.search(r"\b" + re.escape(c) + r"\b", low))
     pl_hits = sum(1 for c in _PLACEMENT_CONCEPTS if re.search(r"\b" + re.escape(c) + r"\b", low))
 
+    has_student_retrieval = any(w in low for w in ("student", "students", "eligible", "cgpa", "arrear", "resume", "shortlist", "offer", "ctc", "lpa"))
+    has_slot_scheduling = any(w in low for w in ("slot", "timetable", "schedule", "free room", "available room", "meeting"))
+
     if tt_hits > 0 and pl_hits > 0:
-        # Cross-domain if clearly asking for both student eligibility AND timetable slot
-        if any(w in low for w in ("slot", "timetable", "schedule")) and any(w in low for w in ("student", "eligible", "training", "placement")):
+        # Only cross-domain when BOTH student retrieval AND timetable slot scheduling are explicitly requested
+        if has_student_retrieval and has_slot_scheduling:
             return {"target": "cross_domain", "reason": "Request spans both placement student eligibility and timetable slot availability."}
+        # e.g. "Find a free slot for placement training" -> timetable only (no student DB needed)
+        if has_slot_scheduling and not has_student_retrieval:
+            return {"target": "timetable", "reason": "Scheduling/slot availability request handled by Timetable Agent."}
         return {
             "target": "placement" if pl_hits > tt_hits else "timetable",
             "reason": "Determined primary domain from request concepts.",
@@ -129,6 +144,7 @@ def orchestrate_chat(
     message: str,
     mode: OrchestratorMode = "auto",
     user_permissions: Optional[List[str]] = None,
+    owner_scope: str = "local_dev",
     active_department_id: Optional[int] = None,
     active_section_ids: Optional[List[int]] = None,
     active_faculty_id: Optional[int] = None,
@@ -137,7 +153,7 @@ def orchestrate_chat(
     allow_synthetic: bool = False,
 ) -> Dict[str, Any]:
     """Central supervisor routing with domain authorization, fault isolation, and bounded execution."""
-    state = _get_routing_state(session_id)
+    state = _get_routing_state(session_id, owner_scope=owner_scope)
     state["turns"] += 1
 
     intent = _classify_intent(message, state.get("last_agent"), registry)
@@ -218,6 +234,7 @@ def orchestrate_chat(
                 pl_db,
                 session_id=session_id,
                 message=message,
+                owner_scope=owner_scope,
                 active_department_id=active_department_id,
                 active_section_ids=active_section_ids,
                 allow_synthetic=allow_synthetic,
@@ -328,6 +345,7 @@ def orchestrate_chat(
             pl_db,
             session_id=session_id,
             message=message,
+            owner_scope=owner_scope,
             active_department_id=active_department_id,
             active_section_ids=active_section_ids,
             allow_synthetic=allow_synthetic,

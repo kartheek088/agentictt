@@ -17,6 +17,7 @@ from backend.config import settings
 from backend.placement.tools import (
     PLACEMENT_AGENT_TOOLS,
     _ALLOW_SYNTHETIC_CTX,
+    _OWNER_SCOPE_CTX,
     _SESSION_ID_CTX,
     get_or_create_placement_context,
 )
@@ -113,12 +114,13 @@ def run_placement_chat_turn(
     *,
     session_id: str,
     message: str,
+    owner_scope: str = "local_dev",
     active_department_id: int | None = None,
     active_section_ids: List[int] | None = None,
     allow_synthetic: bool = False,
 ) -> Dict[str, Any]:
     """Execute one bounded, context-isolated placement agent turn."""
-    ctx = get_or_create_placement_context(db, session_id)
+    ctx = get_or_create_placement_context(db, session_id, owner_scope=owner_scope)
     if active_department_id is not None:
         ctx.active_department_id = active_department_id
     if active_section_ids is not None:
@@ -149,6 +151,7 @@ def run_placement_chat_turn(
     )
 
     tok_sid = _SESSION_ID_CTX.set(session_id)
+    tok_own = _OWNER_SCOPE_CTX.set(owner_scope)
     tok_syn = _ALLOW_SYNTHETIC_CTX.set(allow_synthetic)
     try:
         agent = get_placement_agent()
@@ -177,6 +180,7 @@ def run_placement_chat_turn(
         }
     finally:
         _SESSION_ID_CTX.reset(tok_sid)
+        _OWNER_SCOPE_CTX.reset(tok_own)
         _ALLOW_SYNTHETIC_CTX.reset(tok_syn)
 
     messages = result.get("messages", [])

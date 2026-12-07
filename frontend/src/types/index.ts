@@ -349,6 +349,8 @@ export interface PlacementOverview {
   company_requirements: number;
   reports_count: number;
   active_policies: number;
+  departments?: string[];
+  sections?: string[];
   supported_fields: string[];
   dataset_version_hash: string;
 }

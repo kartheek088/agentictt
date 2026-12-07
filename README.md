@@ -1,57 +1,69 @@
-# Chronos Academic — Agentic AI College Timetable Allocation System
+# Chronos Academic — Multi-Agent Timetable & Placement Intelligence System
 
-An MVP academic timetable generation, validation, and management system powered by **Google OR-Tools CP-SAT**, **LangChain (`create_agent` + `InMemorySaver`)**, **Google Gemini**, **FastAPI**, **SQLite**, and **React + TypeScript + Tailwind CSS**.
+An integrated institutional multi-agent assistant powered by a **Central Supervisor Orchestrator**, an independent **Timetable Agent** (**Google OR-Tools CP-SAT**), an independent **Placement Intelligence Agent**, **LangChain (`create_agent`)**, **OpenRouter / Google Gemini**, **FastAPI**, **independent SQLite databases**, and **React + TypeScript + Tailwind CSS**.
 
 ## Architecture
 
 ```text
-User → React Chatbot & Grid → FastAPI → LangChain Agent (create_agent) → Custom Tools
-     → OR-Tools CP-SAT Solver / SQLite → Independent Validator → Timetable Response → Frontend
+User → Unified Assistant / Dedicated Workspaces (React + TypeScript)
+     → FastAPI + Fail-Closed Auth & Server-Derived Domain Permissions
+     → Central Orchestrator (backend/orchestrator/) [Auto | Timetable | Placement]
+          ├── Timetable Agent (backend/agent/ + backend/scheduler/)
+          │      └── Timetable DB (/data/timetable.db or backend/timetable.db)
+          └── Placement Agent (backend/placement/)
+                 └── Placement DB (/data/placement.db or backend/placement.db)
+                 └── Document Storage (/data/placement_docs/)
 ```
 
-- **LLM & Agent (`backend/agent/`)**: Understands natural-language scheduling requests via OpenRouter (`openrouter/auto`) or Google Gemini (`gemini-2.5-flash`), maintains conversation memory via `InMemorySaver` (note: in-memory checkpoints do not survive backend restarts), and invokes 22 typed backend tools. Never fabricates allocations.
-- **Constraint Solver (`backend/scheduler/solver.py`)**: Google OR-Tools CP-SAT model solving all three CSE(Cyber Security) batches (`2025-2029` Sem III 8p/day, `2024-2028` Sem V 8p/day, `2023-2027` Sem VII 10p/day) globally, supporting parallel student subgroups (`Batch 1` / `Batch 2`), 4-period lab blocks spanning short breaks, consecutive theory limits, faculty workload policies, and scheduled meetings.
-- **Reference Data & Reconciliation (`backend/reference_importer.py`)**: Imports and normalizes `ODD SEM  26-27 WORKLOAD.xlsx` and the three `UPDATED *-2* ODD TT.pdf` timetables, storing an imported baseline timetable (v1) and a structured `DataDiscrepancy` reconciliation log.
-- **Independent Validator (`backend/scheduler/validator.py`)**: Deterministic post-solve verification checking cross-batch clashes, subgroup clashes, consecutive theory limits, workload limits, meeting conflicts, and custom constraints before any timetable version is saved.
-- **Frontend (`frontend/`)**: Dark-themed React + TypeScript + Tailwind CSS administrative UI featuring an AI Workspace split panel, 8/10-period weekly timetable grid with Break/Lunch/Gap columns and parallel lab blocks, Faculty Workload view, Meetings & Common-Slot Finder, Data Quality reconciliation view, Constraints manager, and college-format Excel (`.xlsx`) export.
+- **Central Orchestrator (`backend/orchestrator/`)**: Maintains an `AgentRegistry` (`timetable`, `placement`), routes `auto`, `timetable`, and `placement` modes using structured intent interpretation and capability matching, enforces server-derived domain permissions, asks focused clarifications on ambiguous requests, and supports bounded cross-domain queries without sharing raw domain databases.
+- **Timetable Agent (`backend/agent/`, `backend/scheduler/`)**: Solves all three CSE(Cyber Security) batches globally via OR-Tools CP-SAT, enforces faculty availability, workload limits, consecutive theory limits, meetings, and custom constraints, and validates every version deterministically before saving.
+- **Placement Agent (`backend/placement/`)**: Manages canonical student profiles (`register_number` unique), idempotent Excel/CSV imports with preview/confirm, conflict detection, SHA-256 versioned resume/document parsing (PDF/DOCX/TXT/MD), GitHub repository + README evidence inspection, authorized LinkedIn attachments, unstructured JD/WhatsApp/email/screenshot communication analysis, multi-offer & package-upgrade policy evaluation, independent validation, and formula-safe Excel (single/multi-sheet) & CSV exports.
+- **Independent Databases**: Timetable data (`backend/database.py`) and Placement data (`backend/placement/database.py`) use separate SQLAlchemy engines, schemas, and migrations with a path-collision guard. A Placement DB degradation does not disable Timetable functionality.
 
-## Setup & Startup
+## Authentication & Authorization
 
-1. **Configure environment**:
-   ```bash
-   cp .env.example .env
-   # Edit .env and set GOOGLE_API_KEY=<your-gemini-api-key>
-   ```
-   *(If `GOOGLE_API_KEY` is omitted, manual timetable generation, validation, CRUD, and Excel export still work; the AI assistant will clearly report that it is unavailable.)*
+- **Production fail-closed**: When `ENVIRONMENT=production` or `RAILWAY_ENVIRONMENT` is set, at least one access token (`APP_AUTH_TOKEN`, `TIMETABLE_AUTH_TOKEN`, or `PLACEMENT_AUTH_TOKEN`) must be configured; otherwise `/api/*` returns `503`.
+- **Server-derived permissions**: Client-supplied permission headers are never trusted. `APP_AUTH_TOKEN` grants `["timetable", "placement"]`; `TIMETABLE_AUTH_TOKEN` grants `["timetable"]`; `PLACEMENT_AUTH_TOKEN` grants `["placement"]`.
+- **Session ownership**: Placement and orchestrator `session_id` contexts are bound to the authenticated user's server-derived `user_scope`.
+- **In-memory LangChain checkpoints**: `InMemorySaver` checkpoints do not survive container restarts; persistent decision/context state is stored in SQLite (`conversation_memory` and `placement_contexts`).
 
-2. **Start both servers**:
-   ```bash
-   chmod +x start.sh
-   ./start.sh
-   ```
-   Or start them manually in two terminals:
-   ```bash
-   # Terminal 1 (Backend)
-   backend/.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8008
+## Environment Variables
 
-   # Terminal 2 (Frontend)
-   cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
-   ```
+See [.env.example](file:///home/kartheek/agentictt/.env.example) for all supported variables:
+- `LLM_PROVIDER`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`
+- `DATABASE_PATH` (Timetable SQLite path), `RAILWAY_VOLUME_MOUNT_PATH` (e.g. `/data` on Railway)
+- `PLACEMENT_DATABASE_URL`, `PLACEMENT_DATABASE_PATH`, `PLACEMENT_DOCUMENT_STORAGE_PATH`, `PLACEMENT_AGENT_ENABLED`
+- `APP_AUTH_TOKEN`, `TIMETABLE_AUTH_TOKEN`, `PLACEMENT_AUTH_TOKEN`, `ENVIRONMENT`, `ALLOW_UNAUTHENTICATED_LOCAL`
+- `SOLVER_TIME_LIMIT_SECONDS`, `SOLVER_NUM_WORKERS`, `AGENT_MAX_ITERATIONS`, `RATE_LIMIT_PER_MINUTE`
 
-3. Open `http://127.0.0.1:5173` in your browser.
+## Local Setup & Startup
 
-## Running Tests
+```bash
+cp .env.example .env
+# Edit .env with your API key (OPENROUTER_API_KEY or GOOGLE_API_KEY)
+chmod +x start.sh
+./start.sh
+```
+
+Open `http://127.0.0.1:5173`.
+
+## Running Tests & Build
 
 ```bash
 backend/.venv/bin/python -m pytest backend/tests -v
 cd frontend && npm run build
 ```
 
-## Demonstration Prompts
+## Railway Deployment
 
-1. `Generate a timetable for CSE-3A and CSE-3B.`
-2. `Do not allocate DBMS on Monday during periods 1 and 2.`
-3. `Move that subject to Friday.`
-4. `Dr. Kumar is unavailable on Wednesday.`
-5. `Allocate all five weekly DBMS periods on Monday during period one.` *(Demonstrates infeasibility rejection)*
-6. `Check the timetable for conflicts and export it to Excel.`
+Single-service Docker deployment ([Dockerfile](file:///home/kartheek/agentictt/Dockerfile), [railway.toml](file:///home/kartheek/agentictt/railway.toml)) with a persistent volume mounted at `/data`:
+- Timetable DB: `/data/timetable.db`
+- Placement DB: `/data/placement.db`
+- Placement Documents: `/data/placement_docs/`
+- Health check: `GET /api/health` (reports `database`, `placement_database`, `orchestrator_available`, and `ai_available` without exposing secrets).
+
+## Known Limitations
+
+- LinkedIn live scraping is intentionally disabled; only authorized URLs or faculty/student-submitted profile text are supported.
+- Screenshot OCR requires a configured vision-capable LLM key (`OPENROUTER_API_KEY` or `GOOGLE_API_KEY`).
+- In-memory LangGraph checkpoints reset on server restart (structured `PlacementContext` and `ConversationMemory` remain persisted in SQLite).

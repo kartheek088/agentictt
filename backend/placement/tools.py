@@ -32,29 +32,38 @@ from backend.placement.offers import derive_student_placement_status, normalize_
 from backend.placement.validator import validate_placement_result
 
 _SESSION_ID_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("placement_session_id", default="default")
+_OWNER_SCOPE_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("placement_owner_scope", default="local_dev")
 _ALLOW_SYNTHETIC_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("placement_allow_synthetic", default=False)
 
 
-def get_or_create_placement_context(db: Session, session_id: str) -> PlacementContext:
+def get_or_create_placement_context(
+    db: Session,
+    session_id: str,
+    owner_scope: Optional[str] = None,
+) -> PlacementContext:
+    scope = owner_scope or _OWNER_SCOPE_CTX.get()
     ctx = db.query(PlacementContext).filter(PlacementContext.session_id == session_id).first()
-    if not ctx:
-        ctx = PlacementContext(
-            session_id=session_id,
-            user_scope=session_id,
-            active_section_ids=[],
-            mandatory_conditions=[],
-            preferred_conditions=[],
-            requested_columns=list(DEFAULT_COLUMNS),
-            classification_spec={},
-            sort_spec={},
-            last_result_student_ids=[],
-            last_result_snapshot=[],
-            dataset_version_hash=compute_dataset_version_hash(db),
-            execution_history=[],
-        )
-        db.add(ctx)
-        db.commit()
-        db.refresh(ctx)
+    if ctx:
+        if ctx.user_scope and scope and ctx.user_scope != scope:
+            raise PermissionError("Access denied: session belongs to a different authenticated user.")
+        return ctx
+    ctx = PlacementContext(
+        session_id=session_id,
+        user_scope=scope,
+        active_section_ids=[],
+        mandatory_conditions=[],
+        preferred_conditions=[],
+        requested_columns=list(DEFAULT_COLUMNS),
+        classification_spec={},
+        sort_spec={},
+        last_result_student_ids=[],
+        last_result_snapshot=[],
+        dataset_version_hash=compute_dataset_version_hash(db),
+        execution_history=[],
+    )
+    db.add(ctx)
+    db.commit()
+    db.refresh(ctx)
     return ctx
 
 

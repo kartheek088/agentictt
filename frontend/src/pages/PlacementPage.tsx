@@ -22,7 +22,6 @@ import { MarkdownContent } from '../components/MarkdownContent';
 import type {
   ChatMessage,
   CompanyRequirementItem,
-  Department,
   PlacementConflictItem,
   PlacementDataset,
   PlacementOfferItem,
@@ -30,12 +29,9 @@ import type {
   PlacementPolicyItem,
   PlacementReportItem,
   PlacementStudent,
-  Section,
 } from '../types';
 
 interface PlacementPageProps {
-  departments: Department[];
-  sections: Section[];
   aiAvailable: boolean;
 }
 
@@ -48,17 +44,13 @@ const PLACEMENT_EXAMPLES = [
   'Evaluate students against the latest uploaded company JD.',
 ];
 
-export const PlacementPage: React.FC<PlacementPageProps> = ({
-  departments,
-  sections,
-  aiAvailable,
-}) => {
+export const PlacementPage: React.FC<PlacementPageProps> = ({ aiAvailable }) => {
   const [tab, setTab] = useState<PlacementTab>('agent');
-  const [sessionId, setSessionId] = useState(() => `pl-${Date.now()}`);
-  const [selectedDeptId, setSelectedDeptId] = useState<number | null>(
-    departments[0]?.id ?? null,
+  const [sessionId, setSessionId] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID ? `pl-${crypto.randomUUID()}` : `pl-${Date.now()}`,
   );
-  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [selectedDeptCode, setSelectedDeptCode] = useState<string>('');
+  const [selectedSectionName, setSelectedSectionName] = useState<string>('');
 
   const [overview, setOverview] = useState<PlacementOverview | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -129,8 +121,8 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
       const [ov, stList, confList, reqs, reps, pols] = await Promise.all([
         api.placementOverview(),
         api.listPlacementStudents({
-          department_id: selectedDeptId ?? undefined,
-          section_id: selectedSectionId ?? undefined,
+          department_code: selectedDeptCode || undefined,
+          section_name: selectedSectionName || undefined,
           search: studentSearch || undefined,
         }),
         api.listPlacementConflicts(),
@@ -150,7 +142,7 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
         text: err instanceof Error ? err.message : 'Failed to load placement data',
       });
     }
-  }, [selectedDeptId, selectedSectionId, studentSearch]);
+  }, [selectedDeptCode, selectedSectionName, studentSearch]);
 
   useEffect(() => {
     loadPlacementData();
@@ -179,8 +171,6 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
       const res = await api.placementChat({
         session_id: sessionId,
         message: text,
-        active_department_id: selectedDeptId,
-        active_section_ids: selectedSectionId ? [selectedSectionId] : [],
       });
       setMessages((prev) => [
         ...prev,
@@ -215,7 +205,8 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
 
   const handleResetContext = async () => {
     await api.resetPlacementContext(sessionId);
-    const newSid = `pl-${Date.now()}`;
+    const newSid =
+      typeof crypto !== 'undefined' && crypto.randomUUID ? `pl-${crypto.randomUUID()}` : `pl-${Date.now()}`;
     setSessionId(newSid);
     setMessages([]);
     setDataset({ columns: [], rows: [], dataset_version_hash: '' });
@@ -267,8 +258,8 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
       await api.createPlacementStudent({
         register_number: newStudent.register_number,
         name: newStudent.name,
-        department_id: selectedDeptId,
-        section_id: selectedSectionId,
+        department_code: selectedDeptCode,
+        section_name: selectedSectionName,
         graduation_batch: newStudent.graduation_batch,
         cgpa: newStudent.cgpa ? parseFloat(newStudent.cgpa) : null,
         academic_percentage: newStudent.academic_percentage
@@ -413,7 +404,7 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
 
   const handleEvaluateJd = async (reqId: number) => {
     try {
-      const res = await api.evaluateCompanyRequirement(reqId, sessionId, selectedDeptId);
+      const res = await api.evaluateCompanyRequirement(reqId, sessionId);
       setDataset(res);
       setInterpretedConditions(res.mandatory_conditions || []);
       setTab('agent');
@@ -454,27 +445,27 @@ export const PlacementPage: React.FC<PlacementPageProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            value={selectedDeptId ?? ''}
-            onChange={(e) => setSelectedDeptId(e.target.value ? Number(e.target.value) : null)}
+            value={selectedDeptCode}
+            onChange={(e) => setSelectedDeptCode(e.target.value)}
             className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
           >
             <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.code}
+            {(overview?.departments || []).map((d) => (
+              <option key={d} value={d}>
+                {d}
               </option>
             ))}
           </select>
 
           <select
-            value={selectedSectionId ?? ''}
-            onChange={(e) => setSelectedSectionId(e.target.value ? Number(e.target.value) : null)}
+            value={selectedSectionName}
+            onChange={(e) => setSelectedSectionName(e.target.value)}
             className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
           >
             <option value="">All Sections</option>
-            {sections.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+            {(overview?.sections || []).map((s) => (
+              <option key={s} value={s}>
+                {s}
               </option>
             ))}
           </select>

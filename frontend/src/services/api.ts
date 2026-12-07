@@ -256,10 +256,12 @@ export const api = {
 
   // Placement Intelligence
   placementOverview: () => request<PlacementOverview>('/placement/overview'),
-  listPlacementStudents: (params?: { department_id?: number; section_id?: number; search?: string }) => {
+  listPlacementStudents: (params?: { department_id?: number; section_id?: number; department_code?: string; section_name?: string; search?: string }) => {
     const qs = new URLSearchParams();
     if (params?.department_id) qs.set('department_id', String(params.department_id));
     if (params?.section_id) qs.set('section_id', String(params.section_id));
+    if (params?.department_code) qs.set('department_code', params.department_code);
+    if (params?.section_name) qs.set('section_name', params.section_name);
     if (params?.search) qs.set('search', params.search);
     const qStr = qs.toString();
     return request<{ total: number; students: PlacementStudent[] }>(

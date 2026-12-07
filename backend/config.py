@@ -34,8 +34,25 @@ class Settings(BaseSettings):
     AGENT_MAX_ITERATIONS: int = 12
     AGENT_MAX_HISTORY_MESSAGES: int = 12
     APP_AUTH_TOKEN: str = ""
+    TIMETABLE_AUTH_TOKEN: str = ""
+    PLACEMENT_AUTH_TOKEN: str = ""
+    ENVIRONMENT: str = "development"
+    ALLOW_UNAUTHENTICATED_LOCAL: bool = True
     RATE_LIMIT_PER_MINUTE: int = 60
     EXPENSIVE_RATE_LIMIT_PER_MINUTE: int = 12
+
+    @property
+    def is_production(self) -> bool:
+        env = (self.ENVIRONMENT or os.environ.get("ENVIRONMENT", "")).strip().lower()
+        return env == "production" or bool(os.environ.get("RAILWAY_ENVIRONMENT", "").strip())
+
+    @property
+    def is_auth_configured(self) -> bool:
+        return bool(
+            (self.APP_AUTH_TOKEN or "").strip()
+            or (self.TIMETABLE_AUTH_TOKEN or "").strip()
+            or (self.PLACEMENT_AUTH_TOKEN or "").strip()
+        )
 
     @property
     def has_openrouter_key(self) -> bool:

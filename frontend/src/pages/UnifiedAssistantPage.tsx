@@ -54,7 +54,9 @@ export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
   onTimetableChanged,
 }) => {
   const [mode, setMode] = useState<OrchestratorMode>('auto');
-  const [sessionId, setSessionId] = useState(() => `orch-${Date.now()}`);
+  const [sessionId, setSessionId] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID ? `orch-${crypto.randomUUID()}` : `orch-${Date.now()}`,
+  );
   const [agents, setAgents] = useState<OrchestratorAgentInfo[]>([]);
   const [messages, setMessages] = useState<UnifiedMessage[]>([]);
   const [input, setInput] = useState('');
@@ -127,7 +129,9 @@ export const UnifiedAssistantPage: React.FC<UnifiedAssistantPageProps> = ({
 
   const handleReset = async () => {
     await api.resetOrchestrator(sessionId);
-    setSessionId(`orch-${Date.now()}`);
+    const nextSid =
+      typeof crypto !== 'undefined' && crypto.randomUUID ? `orch-${crypto.randomUUID()}` : `orch-${Date.now()}`;
+    setSessionId(nextSid);
     setMessages([]);
   };
 

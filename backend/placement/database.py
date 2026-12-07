@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from backend.config import settings
+
+
+def verify_independent_database_paths() -> None:
+    """Ensure Timetable and Placement databases never point to the same file."""
+    tt_url = settings.database_url
+    pl_url = settings.placement_database_url
+    if tt_url == pl_url:
+        raise RuntimeError("Placement database URL must be independent of Timetable database URL.")
+    if tt_url.startswith("sqlite:///") and pl_url.startswith("sqlite:///"):
+        tt_path = Path(tt_url.replace("sqlite:///", "", 1)).resolve()
+        pl_path = Path(pl_url.replace("sqlite:///", "", 1)).resolve()
+        if tt_path == pl_path:
+            raise RuntimeError(f"Placement database path '{pl_path}' collides with Timetable database path.")
 
 _db_url = settings.placement_database_url
 _is_sqlite = _db_url.startswith("sqlite")
@@ -33,6 +47,7 @@ PlacementBase = declarative_base()
 
 def ensure_placement_schema_migrations() -> None:
     """Create and migrate Placement tables exclusively on placement_engine."""
+    verify_independent_database_paths()
     import backend.placement.models  # noqa: F401
 
     PlacementBase.metadata.create_all(bind=placement_engine)

@@ -243,11 +243,7 @@ export function App() {
         )}
 
         {activePage === 'placement' && (
-          <PlacementPage
-            departments={departments}
-            sections={sections}
-            aiAvailable={context?.ai_available ?? false}
-          />
+          <PlacementPage aiAvailable={context?.ai_available ?? false} />
         )}
 
         {activePage === 'reconciliation' && <ReconciliationPage />}

@@ -431,23 +431,50 @@ def fetch_github_profile_evidence(
 
     analyzed_repos: List[Dict[str, Any]] = []
     discovered_langs: List[str] = []
-    for repo in repos[:12]:
-        if not isinstance(repo, dict) or repo.get("fork"):
-            continue
+    discovered_skills: List[str] = []
+    non_fork_repos = [r for r in repos[:12] if isinstance(r, dict) and not r.get("fork")]
+
+    for idx, repo in enumerate(non_fork_repos):
+        repo_name = str(repo.get("name") or "")
         desc = sanitize_untrusted_text(str(repo.get("description") or ""), max_chars=400)
         lang = str(repo.get("language") or "").strip()
         if lang:
             discovered_langs.append(normalize_skill_name(lang))
         topics = [normalize_skill_name(str(t)) for t in (repo.get("topics") or []) if t]
-        text_blob = f"{repo.get('name', '')} {desc} {' '.join(topics)}".lower()
+
+        # Selectively inspect README for top 3 non-fork repos to ground implementation evidence
+        readme_excerpt = ""
+        readme_skills: List[str] = []
+        if idx < 3 and repo_name:
+            readme_url = f"https://api.github.com/repos/{username}/{repo_name}/readme"
+            r_ok, _ = validate_external_url(readme_url, allowed_hosts={"api.github.com"})
+            if r_ok:
+                try:
+                    with httpx.Client(timeout=5.0, follow_redirects=False) as rclient:
+                        r_resp = rclient.get(
+                            readme_url,
+                            headers={"Accept": "application/vnd.github.raw+json", "User-Agent": "Chronos-Placement-Agent"},
+                        )
+                        if r_resp.status_code == 200 and r_resp.text:
+                            clean_readme = sanitize_untrusted_text(r_resp.text, max_chars=3000)
+                            readme_excerpt = clean_readme[:280]
+                            readme_skills = _find_matching_skills_in_text(clean_readme)
+                            discovered_skills.extend(readme_skills)
+                except Exception:
+                    pass
+
+        text_blob = f"{repo_name} {desc} {' '.join(topics)} {readme_excerpt}".lower()
         inferred_domains = [
             dom for dom, triggers, _ in SEMANTIC_EVIDENCE_RULES if any(t in text_blob for t in triggers)
         ]
         analyzed_repos.append({
-            "title": str(repo.get("name") or ""),
+            "title": repo_name,
             "description": desc,
             "language": lang,
             "topics": topics,
+            "skills": readme_skills,
+            "readme_inspected": bool(readme_excerpt),
+            "readme_excerpt": readme_excerpt,
             "inferred_domains": inferred_domains,
             "url": str(repo.get("html_url") or ""),
             "updated_at": str(repo.get("updated_at") or ""),
@@ -456,6 +483,7 @@ def fetch_github_profile_evidence(
 
     student.github_username = username
     student.programming_languages = deduplicate_skills(list(student.programming_languages or []) + discovered_langs)
+    student.technical_skills = deduplicate_skills(list(student.technical_skills or []) + discovered_skills)
     student.projects = deduplicate_projects(list(student.projects or []) + analyzed_repos)
     ext_data = dict(student.external_profile_data or {})
     ext_data["github"] = {

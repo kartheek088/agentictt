@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -248,6 +248,9 @@ def placement_overview(db: Session = Depends(get_db)):
     jds = db.query(CompanyRequirement).count()
     reports = db.query(PlacementReport).count()
     policies = db.query(PlacementPolicy).filter(PlacementPolicy.is_active == True).count()
+    all_students = db.query(Student.department_code, Student.section_name).filter(Student.is_synthetic == False).all()
+    depts = sorted({r[0] for r in all_students if r[0]})
+    secs = sorted({r[1] for r in all_students if r[1]})
     return {
         "total_students": total_students,
         "unplaced_students": unplaced,
@@ -256,6 +259,8 @@ def placement_overview(db: Session = Depends(get_db)):
         "company_requirements": jds,
         "reports_count": reports,
         "active_policies": policies,
+        "departments": depts,
+        "sections": secs,
         "supported_fields": sorted(SUPPORTED_STUDENT_FIELDS),
         "dataset_version_hash": compute_dataset_version_hash(db),
     }
@@ -265,6 +270,8 @@ def placement_overview(db: Session = Depends(get_db)):
 def list_students(
     department_id: Optional[int] = None,
     section_id: Optional[int] = None,
+    department_code: Optional[str] = None,
+    section_name: Optional[str] = None,
     placement_status: Optional[str] = None,
     search: str = "",
     limit: int = Query(default=200, ge=1, le=1000),
@@ -276,6 +283,10 @@ def list_students(
         q = q.filter(Student.department_id == department_id)
     if section_id is not None:
         q = q.filter(Student.section_id == section_id)
+    if department_code:
+        q = q.filter(Student.department_code == department_code)
+    if section_name:
+        q = q.filter(Student.section_name == section_name)
     if placement_status:
         q = q.filter(Student.placement_status == placement_status)
     if search.strip():
@@ -736,9 +747,18 @@ def update_company_requirement(req_id: int, payload: CompanyRequirementUpdateReq
     return {"updated": True, "id": req.id}
 
 
+def _ctx_for_request(db: Session, session_id: str, request: Request):
+    owner_scope = getattr(request.state, "user_scope", "local_dev")
+    try:
+        return get_or_create_placement_context(db, session_id, owner_scope=owner_scope)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
 @router.post("/company-requirements/{req_id}/evaluate")
 def evaluate_company_jd(
     req_id: int,
+    request: Request,
     session_id: str = "default",
     department_id: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -746,8 +766,8 @@ def evaluate_company_jd(
     req = db.query(CompanyRequirement).filter(CompanyRequirement.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="Company requirement not found.")
+    ctx = _ctx_for_request(db, session_id, request)
     res = evaluate_company_requirement_fit(db, req, department_id=department_id)
-    ctx = get_or_create_placement_context(db, session_id)
     ctx.active_company_requirement_id = req.id
     ctx.mandatory_conditions = res["company_requirement"]["mandatory_conditions"]
     ctx.requested_columns = res["columns"]
@@ -759,7 +779,8 @@ def evaluate_company_jd(
 
 
 @router.post("/query")
-def run_structured_query(payload: PlacementQueryRequest, db: Session = Depends(get_db)):
+def run_structured_query(payload: PlacementQueryRequest, request: Request, db: Session = Depends(get_db)):
+    ctx = _ctx_for_request(db, payload.session_id, request)
     res = query_and_evaluate_students(
         db,
         department_id=payload.department_id,
@@ -783,7 +804,6 @@ def run_structured_query(payload: PlacementQueryRequest, db: Session = Depends(g
         include_confidential=payload.include_confidential,
         department_id=payload.department_id,
     )
-    ctx = get_or_create_placement_context(db, payload.session_id)
     ctx.active_department_id = payload.department_id
     ctx.active_section_ids = payload.section_ids or []
     ctx.mandatory_conditions = payload.mandatory_conditions
@@ -798,19 +818,24 @@ def run_structured_query(payload: PlacementQueryRequest, db: Session = Depends(g
 
 
 @router.post("/chat")
-def placement_chat(payload: PlacementChatRequest, db: Session = Depends(get_db)):
-    return run_placement_chat_turn(
-        db,
-        session_id=payload.session_id,
-        message=payload.message,
-        active_department_id=payload.active_department_id,
-        active_section_ids=payload.active_section_ids,
-    )
+def placement_chat(payload: PlacementChatRequest, request: Request, db: Session = Depends(get_db)):
+    owner_scope = getattr(request.state, "user_scope", "local_dev")
+    try:
+        return run_placement_chat_turn(
+            db,
+            session_id=payload.session_id,
+            message=payload.message,
+            owner_scope=owner_scope,
+            active_department_id=payload.active_department_id,
+            active_section_ids=payload.active_section_ids,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
 
 @router.get("/context")
-def get_placement_context(session_id: str = "default", db: Session = Depends(get_db)):
-    ctx = get_or_create_placement_context(db, session_id)
+def get_placement_context(request: Request, session_id: str = "default", db: Session = Depends(get_db)):
+    ctx = _ctx_for_request(db, session_id, request)
     return {
         "session_id": ctx.session_id,
         "active_department_id": ctx.active_department_id,
@@ -829,8 +854,8 @@ def get_placement_context(session_id: str = "default", db: Session = Depends(get
 
 
 @router.post("/context/reset")
-def reset_context(session_id: str = "default", db: Session = Depends(get_db)):
-    ctx = get_or_create_placement_context(db, session_id)
+def reset_context(request: Request, session_id: str = "default", db: Session = Depends(get_db)):
+    ctx = _ctx_for_request(db, session_id, request)
     ctx.mandatory_conditions = []
     ctx.preferred_conditions = []
     ctx.requested_columns = list(DEFAULT_COLUMNS)
@@ -843,8 +868,8 @@ def reset_context(session_id: str = "default", db: Session = Depends(get_db)):
 
 
 @router.post("/export")
-def export_dataset(payload: PlacementExportRequest, db: Session = Depends(get_db)):
-    ctx = get_or_create_placement_context(db, payload.session_id)
+def export_dataset(payload: PlacementExportRequest, request: Request, db: Session = Depends(get_db)):
+    ctx = _ctx_for_request(db, payload.session_id, request)
     try:
         file_bytes, filename, media_type, _report = export_placement_dataset(
             db,

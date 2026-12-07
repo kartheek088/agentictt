@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -33,28 +33,34 @@ def list_registered_agents():
 @router.post("/chat")
 def orchestrator_chat_endpoint(
     payload: OrchestratorChatRequest,
-    x_agent_permissions: Optional[str] = Header(default=None),
+    request: Request,
     timetable_db: Session = Depends(get_db),
 ):
-    perms = (
-        [p.strip() for p in x_agent_permissions.split(",") if p.strip()]
-        if x_agent_permissions is not None
-        else None
-    )
-    return orchestrate_chat(
-        timetable_db=timetable_db,
-        session_id=payload.session_id,
-        message=payload.message,
-        mode=payload.mode,
-        user_permissions=perms,
-        active_department_id=payload.active_department_id,
-        active_section_ids=payload.active_section_ids,
-        active_faculty_id=payload.active_faculty_id,
-        selected_session=payload.selected_session,
-    )
+    # Permissions and user_scope are strictly server-derived (never trusted from client headers)
+    perms = getattr(request.state, "permissions", None)
+    owner_scope = getattr(request.state, "user_scope", "local_dev")
+    try:
+        return orchestrate_chat(
+            timetable_db=timetable_db,
+            session_id=payload.session_id,
+            message=payload.message,
+            mode=payload.mode,
+            user_permissions=perms,
+            owner_scope=owner_scope,
+            active_department_id=payload.active_department_id,
+            active_section_ids=payload.active_section_ids,
+            active_faculty_id=payload.active_faculty_id,
+            selected_session=payload.selected_session,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
 
 @router.post("/reset")
-def orchestrator_reset(session_id: str = "default"):
-    reset_routing_state(session_id)
+def orchestrator_reset(request: Request, session_id: str = "default"):
+    owner_scope = getattr(request.state, "user_scope", "local_dev")
+    try:
+        reset_routing_state(session_id, owner_scope=owner_scope)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     return {"reset": True, "session_id": session_id}

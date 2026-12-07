@@ -108,17 +108,79 @@ def test_orchestrator_routing_modes_ambiguity_and_permissions(orch_client, monke
     assert r_mismatch["clarification_needed"] is True
     assert r_mismatch["suggested_agent"] == "placement"
 
-    # 7. Domain-level permission enforcement
-    r_unauth = c.post(
-        "/api/orchestrator/chat",
-        headers={"X-Agent-Permissions": "timetable"},
-        json={"session_id": "perm-1", "message": "Show students with CGPA >= 8", "mode": "auto"},
+    # 7. False cross-domain prevention: "Find a free slot for placement training" -> timetable only
+    r_slot = orchestrate_chat(
+        timetable_db=tt_db,
+        session_id="test-orch-slot",
+        message="Find a free slot for placement training",
+        mode="auto",
     )
-    assert r_unauth.status_code == 200
-    assert r_unauth.json()["error"] == "unauthorized:placement"
+    assert r_slot["handled_by_agent"] == "timetable"
 
-    r_pl_api = c.get("/api/placement/overview", headers={"X-Agent-Permissions": "timetable"})
-    assert r_pl_api.status_code == 403
+
+def test_fail_closed_auth_forged_headers_and_cross_user_session(orch_client, monkeypatch):
+    c, _tt_db, _pl_db = orch_client
+
+    # 1. Fail-closed production when no tokens are configured
+    monkeypatch.setattr("backend.config.settings.ENVIRONMENT", "production")
+    monkeypatch.setattr("backend.config.settings.APP_AUTH_TOKEN", "")
+    monkeypatch.setattr("backend.config.settings.TIMETABLE_AUTH_TOKEN", "")
+    monkeypatch.setattr("backend.config.settings.PLACEMENT_AUTH_TOKEN", "")
+    assert c.get("/api/placement/overview").status_code == 503
+    assert c.get("/api/timetables").status_code == 503
+
+    # 2. Configure domain-scoped tokens
+    monkeypatch.setattr("backend.config.settings.APP_AUTH_TOKEN", "admin-secret-123")
+    monkeypatch.setattr("backend.config.settings.TIMETABLE_AUTH_TOKEN", "tt-only-123")
+    monkeypatch.setattr("backend.config.settings.PLACEMENT_AUTH_TOKEN", "pl-only-123")
+
+    # Unauthenticated request -> 401
+    assert c.get("/api/placement/overview").status_code == 401
+
+    # Forged X-Agent-Permissions header cannot grant placement access to timetable-only token!
+    r_forged = c.get(
+        "/api/placement/overview",
+        headers={"Authorization": "Bearer tt-only-123", "X-Agent-Permissions": "timetable,placement"},
+    )
+    assert r_forged.status_code == 403
+
+    r_orch_forged = c.post(
+        "/api/orchestrator/chat",
+        headers={"Authorization": "Bearer tt-only-123", "X-Agent-Permissions": "timetable,placement"},
+        json={"session_id": "forged-1", "message": "Show students with CGPA >= 8", "mode": "auto"},
+    )
+    assert r_orch_forged.status_code == 200
+    assert r_orch_forged.json()["error"] == "unauthorized:placement"
+
+    # Placement-only token can access placement, blocked from timetable
+    assert c.get("/api/placement/overview", headers={"Authorization": "Bearer pl-only-123"}).status_code == 200
+    assert c.get("/api/timetables", headers={"Authorization": "Bearer pl-only-123"}).status_code == 403
+
+    # 3. Cross-user session isolation: admin creates session, placement-only user tries to access/reset it -> 403
+    r_sess_a = c.get(
+        "/api/placement/context?session_id=guessed-sess-99",
+        headers={"Authorization": "Bearer admin-secret-123"},
+    )
+    assert r_sess_a.status_code == 200
+    r_sess_b = c.get(
+        "/api/placement/context?session_id=guessed-sess-99",
+        headers={"Authorization": "Bearer pl-only-123"},
+    )
+    assert r_sess_b.status_code == 403
+    r_reset_b = c.post(
+        "/api/placement/context/reset?session_id=guessed-sess-99",
+        headers={"Authorization": "Bearer pl-only-123"},
+    )
+    assert r_reset_b.status_code == 403
+
+
+def test_duplicate_database_path_guard(monkeypatch):
+    from backend.config import settings
+    from backend.placement.database import verify_independent_database_paths
+
+    monkeypatch.setattr(settings, "PLACEMENT_DATABASE_URL", settings.database_url)
+    with pytest.raises(RuntimeError, match="independent"):
+        verify_independent_database_paths()
 
 
 def test_placement_degraded_does_not_break_timetable(orch_client, monkeypatch):

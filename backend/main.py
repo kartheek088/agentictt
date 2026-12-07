@@ -1,5 +1,6 @@
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+import hashlib
 import hmac
 from pathlib import Path
 import time
@@ -59,31 +60,85 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _resolve_token_identity(provided: str) -> tuple[list[str], str] | None:
+    """Derive server-side permissions and opaque user_scope from an authenticated token."""
+    tok = (provided or "").strip()
+    if not tok:
+        return None
+    app_tok = (settings.APP_AUTH_TOKEN or "").strip()
+    tt_tok = (settings.TIMETABLE_AUTH_TOKEN or "").strip()
+    pl_tok = (settings.PLACEMENT_AUTH_TOKEN or "").strip()
+
+    if app_tok and hmac.compare_digest(tok, app_tok):
+        scope = "user_" + hashlib.sha256(f"app:{tok}".encode()).hexdigest()[:12]
+        return ["timetable", "placement"], scope
+    if tt_tok and hmac.compare_digest(tok, tt_tok):
+        scope = "user_" + hashlib.sha256(f"tt:{tok}".encode()).hexdigest()[:12]
+        return ["timetable"], scope
+    if pl_tok and hmac.compare_digest(tok, pl_tok):
+        scope = "user_" + hashlib.sha256(f"pl:{tok}".encode()).hexdigest()[:12]
+        return ["placement"], scope
+    return None
+
+
+def _extract_request_token(request: Request) -> str:
+    auth_hdr = request.headers.get("authorization", "")
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    api_key = request.headers.get("x-api-key", "").strip()
+    if api_key:
+        return api_key
+    return (request.cookies.get("chronos_session") or "").strip()
+
+
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     path = request.url.path
 
-    # 1. Optional token authentication for public exposure (when APP_AUTH_TOKEN is set)
-    expected_token = (settings.APP_AUTH_TOKEN or "").strip()
-    if expected_token and path.startswith("/api") and path not in _PUBLIC_API_PATHS:
-        provided = ""
-        auth_hdr = request.headers.get("authorization", "")
-        if auth_hdr.lower().startswith("bearer "):
-            provided = auth_hdr[7:].strip()
-        if not provided:
-            provided = request.headers.get("x-api-key", "").strip()
-        if not provided:
-            provided = (request.cookies.get("chronos_session") or "").strip()
+    # 1. Fail-closed production authentication & server-derived domain permissions
+    # Never trust client-supplied X-Agent-Permissions headers as proof of authorization.
+    if path.startswith("/api") and path not in _PUBLIC_API_PATHS:
+        if settings.is_production and not settings.is_auth_configured:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Authentication is not configured for production deployment."},
+            )
 
-        if not provided or not hmac.compare_digest(provided, expected_token):
-            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        if settings.is_auth_configured or not settings.ALLOW_UNAUTHENTICATED_LOCAL:
+            provided = _extract_request_token(request)
+            identity = _resolve_token_identity(provided)
+            if identity is None:
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+            perms, user_scope = identity
+        else:
+            perms = ["timetable", "placement"]
+            user_scope = "local_dev"
 
-    # 1b. Domain-level permission guard when X-Agent-Permissions header is supplied
-    perm_hdr = request.headers.get("x-agent-permissions")
-    if perm_hdr is not None and path.startswith("/api/placement"):
-        perms = {p.strip().lower() for p in perm_hdr.split(",") if p.strip()}
-        if "placement" not in perms:
+        request.state.permissions = perms
+        request.state.user_scope = user_scope
+
+        # Enforce domain-level permissions server-side
+        if path.startswith("/api/placement") and "placement" not in perms:
             return JSONResponse(status_code=403, content={"detail": "Placement domain permission required"})
+
+        is_timetable_domain = (
+            path.startswith("/api/timetables")
+            or path.startswith("/api/constraints")
+            or path.startswith("/api/meetings")
+            or path == "/api/chat"
+            or path.startswith("/api/faculty")
+            or path.startswith("/api/subjects")
+            or path.startswith("/api/sections")
+            or path.startswith("/api/rooms")
+            or path.startswith("/api/teaching-assignments")
+            or path.startswith("/api/settings")
+            or path.startswith("/api/context")
+            or path.startswith("/api/dashboard")
+            or path.startswith("/api/discrepancies")
+            or path.startswith("/api/reference")
+        )
+        if is_timetable_domain and "timetable" not in perms:
+            return JSONResponse(status_code=403, content={"detail": "Timetable domain permission required"})
 
     # 2. Sliding-window rate limiting on /api routes (skip healthcheck)
     if path.startswith("/api") and path != "/api/health":
@@ -138,28 +193,36 @@ class _LoginRequest(BaseModel):
 
 @app.get("/api/auth/status")
 def auth_status(request: Request):
-    expected = (settings.APP_AUTH_TOKEN or "").strip()
-    if not expected:
-        return {"auth_required": False, "authenticated": True}
-    cookie_tok = (request.cookies.get("chronos_session") or "").strip()
+    if settings.is_production and not settings.is_auth_configured:
+        return {"auth_required": True, "authenticated": False, "permissions": [], "misconfigured": True}
+    if not settings.is_auth_configured and settings.ALLOW_UNAUTHENTICATED_LOCAL:
+        return {"auth_required": False, "authenticated": True, "permissions": ["timetable", "placement"]}
+    tok = _extract_request_token(request)
+    identity = _resolve_token_identity(tok)
     return {
         "auth_required": True,
-        "authenticated": bool(cookie_tok and hmac.compare_digest(cookie_tok, expected)),
+        "authenticated": identity is not None,
+        "permissions": identity[0] if identity else [],
     }
 
 
 @app.post("/api/auth/login")
 def auth_login(payload: _LoginRequest):
-    expected = (settings.APP_AUTH_TOKEN or "").strip()
-    if not expected:
-        return {"authenticated": True, "auth_required": False}
-    if not hmac.compare_digest(payload.token.strip(), expected):
+    if settings.is_production and not settings.is_auth_configured:
+        return JSONResponse(status_code=503, content={"detail": "Authentication is not configured for production."})
+    if not settings.is_auth_configured and settings.ALLOW_UNAUTHENTICATED_LOCAL:
+        return {"authenticated": True, "auth_required": False, "permissions": ["timetable", "placement"]}
+    tok = payload.token.strip()
+    identity = _resolve_token_identity(tok)
+    if identity is None:
         return JSONResponse(status_code=401, content={"detail": "Invalid access token"})
-    resp = JSONResponse(content={"authenticated": True, "auth_required": True})
+    perms, _scope = identity
+    resp = JSONResponse(content={"authenticated": True, "auth_required": True, "permissions": perms})
     resp.set_cookie(
         key="chronos_session",
-        value=expected,
+        value=tok,
         httponly=True,
+        secure=settings.is_production,
         samesite="lax",
         max_age=86400 * 7,
     )
