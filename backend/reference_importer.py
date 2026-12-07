@@ -399,13 +399,14 @@ def import_velammal_reference_data(db: Session, force_replace: bool = False) -> 
     fac_map: Dict[str, Faculty] = {}
     for fname, scodes in faculty_specs:
         meta = excel_fac_meta.get(fname, {})
+        is_hod = fname == "Dr. Rajalakshmi S"
         f = Faculty(
             name=fname,
             department_id=dept.id,
             max_periods_per_day=5,
             max_periods_per_week=20,
-            designation="Faculty",
-            is_hod=False,
+            designation="HOD" if is_hod else "Faculty",
+            is_hod=is_hod,
             responsibilities=meta.get("responsibilities", ""),
             declared_workload_hours=meta.get("declared_hours", 0),
             max_consecutive_theory=2,

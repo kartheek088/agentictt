@@ -472,7 +472,7 @@ def solve_timetable(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit_seconds or settings.SOLVER_TIME_LIMIT_SECONDS)
-    solver.parameters.num_search_workers = max(1, int(settings.SOLVER_NUM_WORKERS))
+    solver.parameters.num_search_workers = max(2, int(settings.SOLVER_NUM_WORKERS))
 
     raw_status = solver.Solve(model)
     status_str = STATUS_MAP.get(raw_status, "UNKNOWN")
