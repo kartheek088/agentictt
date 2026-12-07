@@ -11,7 +11,8 @@ from pydantic import BaseModel
 
 from backend.config import settings
 from backend.database import SessionLocal, ensure_schema_migrations
-from backend.routes import academic, chat, constraints, meetings, timetables
+from backend.placement.database import ensure_placement_schema_migrations
+from backend.routes import academic, chat, constraints, meetings, orchestrator, placement, timetables
 from backend.seed import seed_database
 
 _GENERAL_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
@@ -27,6 +28,12 @@ async def lifespan(_app: FastAPI):
         seed_database(db)
     finally:
         db.close()
+    if settings.PLACEMENT_AGENT_ENABLED:
+        try:
+            ensure_placement_schema_migrations()
+        except Exception as exc:
+            # Placement DB failure must never prevent Timetable service from starting
+            print(f"[Placement DB degraded] {exc}")
     yield
 
 
@@ -71,6 +78,13 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
         if not provided or not hmac.compare_digest(provided, expected_token):
             return JSONResponse(status_code=401, content={"detail": "Authentication required"})
 
+    # 1b. Domain-level permission guard when X-Agent-Permissions header is supplied
+    perm_hdr = request.headers.get("x-agent-permissions")
+    if perm_hdr is not None and path.startswith("/api/placement"):
+        perms = {p.strip().lower() for p in perm_hdr.split(",") if p.strip()}
+        if "placement" not in perms:
+            return JSONResponse(status_code=403, content={"detail": "Placement domain permission required"})
+
     # 2. Sliding-window rate limiting on /api routes (skip healthcheck)
     if path.startswith("/api") and path != "/api/health":
         ip = _client_ip(request)
@@ -87,6 +101,8 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
             request.method == "POST"
             and (
                 path == "/api/chat"
+                or path == "/api/placement/chat"
+                or path == "/api/orchestrator/chat"
                 or path == "/api/timetables/generate"
                 or path.endswith("/modify")
             )
@@ -162,6 +178,8 @@ app.include_router(constraints.router)
 app.include_router(meetings.router)
 app.include_router(timetables.router)
 app.include_router(chat.router)
+app.include_router(placement.router)
+app.include_router(orchestrator.router)
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.exists():

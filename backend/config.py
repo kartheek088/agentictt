@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = str(ROOT_DIR / "backend" / "timetable.db")
+DEFAULT_PLACEMENT_DB_PATH = str(ROOT_DIR / "backend" / "placement.db")
 
 
 class Settings(BaseSettings):
@@ -23,6 +24,10 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-2.5-flash"
     DATABASE_PATH: str = DEFAULT_DB_PATH
     RAILWAY_VOLUME_MOUNT_PATH: str = ""
+    PLACEMENT_DATABASE_URL: str = ""
+    PLACEMENT_DATABASE_PATH: str = DEFAULT_PLACEMENT_DB_PATH
+    PLACEMENT_DOCUMENT_STORAGE_PATH: str = ""
+    PLACEMENT_AGENT_ENABLED: bool = True
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     SOLVER_TIME_LIMIT_SECONDS: int = 15
     SOLVER_NUM_WORKERS: int = 4
@@ -80,6 +85,22 @@ class Settings(BaseSettings):
             db_path = Path(vol_dir) / "timetable.db"
         else:
             db_path = Path(self.DATABASE_PATH)
+            if not db_path.is_absolute():
+                db_path = ROOT_DIR / db_path
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        return f"sqlite:///{db_path}"
+
+    @property
+    def placement_database_url(self) -> str:
+        env_url = (self.PLACEMENT_DATABASE_URL or os.environ.get("PLACEMENT_DATABASE_URL", "")).strip()
+        if env_url:
+            return env_url
+        env_db = os.environ.get("PLACEMENT_DATABASE_PATH", "").strip()
+        vol_dir = (self.RAILWAY_VOLUME_MOUNT_PATH or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", "")).strip()
+        if not env_db and vol_dir:
+            db_path = Path(vol_dir) / "placement.db"
+        else:
+            db_path = Path(self.PLACEMENT_DATABASE_PATH)
             if not db_path.is_absolute():
                 db_path = ROOT_DIR / db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)

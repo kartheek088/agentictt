@@ -3,6 +3,7 @@ import type {
   Allocation,
   AppContextData,
   ChatResponse,
+  CompanyRequirementItem,
   CustomConstraint,
   DashboardStats,
   DataDiscrepancy,
@@ -10,6 +11,17 @@ import type {
   Faculty,
   FacultyWorkloadItem,
   Meeting,
+  OrchestratorAgentInfo,
+  OrchestratorChatResponse,
+  OrchestratorMode,
+  PlacementChatResponse,
+  PlacementConflictItem,
+  PlacementDataset,
+  PlacementOfferItem,
+  PlacementOverview,
+  PlacementPolicyItem,
+  PlacementReportItem,
+  PlacementStudent,
   Room,
   Section,
   Subject,
@@ -240,5 +252,180 @@ export const api = {
             }
           : null,
       }),
+    }),
+
+  // Placement Intelligence
+  placementOverview: () => request<PlacementOverview>('/placement/overview'),
+  listPlacementStudents: (params?: { department_id?: number; section_id?: number; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.department_id) qs.set('department_id', String(params.department_id));
+    if (params?.section_id) qs.set('section_id', String(params.section_id));
+    if (params?.search) qs.set('search', params.search);
+    const qStr = qs.toString();
+    return request<{ total: number; students: PlacementStudent[] }>(
+      `/placement/students${qStr ? `?${qStr}` : ''}`,
+    );
+  },
+  createPlacementStudent: (data: Record<string, unknown>) =>
+    request<PlacementStudent>('/placement/students', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  previewStudentImport: async (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_BASE}/placement/import/preview`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Import preview failed');
+    return res.json();
+  },
+  confirmStudentImport: async (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_BASE}/placement/import/confirm`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Import confirm failed');
+    return res.json();
+  },
+  uploadStudentDocument: async (studentId: number, file: File, docType = 'resume') => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('doc_type', docType);
+    const res = await fetch(`${API_BASE}/placement/students/${studentId}/documents`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Document upload failed');
+    return res.json();
+  },
+  inspectStudentGithub: (studentId: number, github_username?: string) =>
+    request<Record<string, unknown>>(`/placement/students/${studentId}/github`, {
+      method: 'POST',
+      body: JSON.stringify({ github_username }),
+    }),
+  listPlacementConflicts: () => request<PlacementConflictItem[]>('/placement/conflicts'),
+  resolvePlacementConflict: (conflictId: number, action: string, note = '') =>
+    request<{ resolved: boolean }>(`/placement/conflicts/${conflictId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ action, note }),
+    }),
+  listCompanyRequirements: () => request<CompanyRequirementItem[]>('/placement/company-requirements'),
+  analyzeCompanyRequirement: async (payload: {
+    raw_text?: string;
+    company_name?: string;
+    role?: string;
+    communication_type?: string;
+    files?: File[];
+  }) => {
+    const form = new FormData();
+    if (payload.raw_text) form.append('raw_text', payload.raw_text);
+    if (payload.company_name) form.append('company_name', payload.company_name);
+    if (payload.role) form.append('role', payload.role);
+    if (payload.communication_type) form.append('communication_type', payload.communication_type);
+    for (const f of payload.files || []) {
+      form.append('files', f);
+    }
+    const res = await fetch(`${API_BASE}/placement/company-requirements/analyze`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'JD analysis failed');
+    return res.json() as Promise<CompanyRequirementItem>;
+  },
+  listStudentOffers: (studentId: number) =>
+    request<{ student_id: number; register_number: string; derived_status: string; highest_active_lpa?: number | null; offers: PlacementOfferItem[] }>(
+      `/placement/students/${studentId}/offers`,
+    ),
+  createStudentOffer: (studentId: number, data: Record<string, unknown>) =>
+    request<{ created: boolean; offer_id: number; placement_status: string }>(
+      `/placement/students/${studentId}/offers`,
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+  updateOfferStatus: (offerId: number, offer_status: string) =>
+    request<{ id: number; offer_status: string }>(`/placement/offers/${offerId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ offer_status }),
+    }),
+  listPlacementPolicies: () => request<PlacementPolicyItem[]>('/placement/policies'),
+  createPlacementPolicy: (data: Record<string, unknown>) =>
+    request<{ id: number; name: string }>('/placement/policies', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updatePlacementPolicy: (policyId: number, data: Record<string, unknown>) =>
+    request<{ id: number; name: string }>(`/placement/policies/${policyId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  evaluateCompanyRequirement: (reqId: number, sessionId: string, departmentId?: number | null) =>
+    request<PlacementDataset>(
+      `/placement/company-requirements/${reqId}/evaluate?session_id=${encodeURIComponent(sessionId)}${departmentId ? `&department_id=${departmentId}` : ''}`,
+      { method: 'POST' },
+    ),
+  placementChat: (payload: {
+    session_id: string;
+    message: string;
+    active_department_id?: number | null;
+    active_section_ids?: number[];
+  }) =>
+    request<PlacementChatResponse>('/placement/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getPlacementContext: (sessionId: string) =>
+    request<{ dataset: PlacementDataset; mandatory_conditions: Record<string, unknown>[]; execution_history: Record<string, unknown>[] }>(
+      `/placement/context?session_id=${encodeURIComponent(sessionId)}`,
+    ),
+  resetPlacementContext: (sessionId: string) =>
+    request<{ reset: boolean }>(`/placement/context/reset?session_id=${encodeURIComponent(sessionId)}`, {
+      method: 'POST',
+    }),
+  exportPlacementDataset: async (sessionId: string, format: 'xlsx' | 'csv', title = '', separateSheets = false) => {
+    const res = await fetch(`${API_BASE}/placement/export`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, export_format: format, title, separate_sheets: separateSheets }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Export failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `placement_dataset.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  listPlacementReports: () => request<PlacementReportItem[]>('/placement/reports'),
+  rerunPlacementReport: (reportId: number) =>
+    request<{ report_id: number; title: string; rerun_result: PlacementDataset }>(`/placement/reports/${reportId}/rerun`, {
+      method: 'POST',
+    }),
+
+  // Central Orchestrator
+  listOrchestratorAgents: () =>
+    request<{ agents: OrchestratorAgentInfo[] }>('/orchestrator/agents'),
+  orchestratorChat: (payload: {
+    session_id: string;
+    message: string;
+    mode: OrchestratorMode;
+    active_department_id?: number | null;
+    active_section_ids?: number[];
+  }) =>
+    request<OrchestratorChatResponse>('/orchestrator/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetOrchestrator: (sessionId: string) =>
+    request<{ reset: boolean }>(`/orchestrator/reset?session_id=${encodeURIComponent(sessionId)}`, {
+      method: 'POST',
     }),
 };

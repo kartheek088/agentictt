@@ -1,9 +1,11 @@
 export type NavPage =
+  | 'assistant'
   | 'overview'
   | 'workspace'
   | 'timetables'
   | 'workload'
   | 'meetings'
+  | 'placement'
   | 'faculty'
   | 'subjects'
   | 'sections'
@@ -336,5 +338,185 @@ export interface ChatResponse {
   timetable_version?: number | null;
   validation_summary?: ValidationReport | null;
   generation_context?: GenerationContext | null;
+  error?: string | null;
+}
+
+export interface PlacementOverview {
+  total_students: number;
+  unplaced_students: number;
+  placed_students: number;
+  open_conflicts: number;
+  company_requirements: number;
+  reports_count: number;
+  active_policies: number;
+  supported_fields: string[];
+  dataset_version_hash: string;
+}
+
+export interface PlacementStudent {
+  id: number;
+  register_number: string;
+  name: string;
+  department_id?: number | null;
+  department: string;
+  section_id?: number | null;
+  section: string;
+  graduation_batch: string;
+  cgpa?: number | null;
+  academic_percentage?: number | null;
+  tenth_percentage?: number | null;
+  twelfth_percentage?: number | null;
+  standing_arrears?: number | null;
+  history_of_arrears?: number | null;
+  placement_status: string;
+  placed_company: string;
+  linkedin_url: string;
+  github_username: string;
+  technical_skills: string[];
+  programming_languages: string[];
+  frameworks: string[];
+  tools_technologies: string[];
+  projects: Record<string, unknown>[];
+  internships: Record<string, unknown>[];
+  certifications: string[];
+  verification_status: string;
+  conflict_status: string;
+}
+
+export interface PlacementConflictItem {
+  id: number;
+  student_id?: number | null;
+  register_number: string;
+  conflict_type: string;
+  field_name: string;
+  existing_value: string;
+  incoming_value: string;
+  existing_source: string;
+  incoming_source: string;
+  status: string;
+}
+
+export interface CompanyRequirementItem {
+  id: number;
+  company_name: string;
+  role: string;
+  source_filename: string;
+  communication_type?: string;
+  eligible_departments: string[];
+  graduation_batch: string;
+  min_cgpa?: number | null;
+  min_percentage?: number | null;
+  max_standing_arrears?: number | null;
+  allow_history_of_arrears?: boolean | null;
+  mandatory_skills: string[];
+  preferred_skills: string[];
+  internship_requirements: string;
+  opportunity_type?: string;
+  compensation_raw?: string;
+  compensation_min_lpa?: number | null;
+  compensation_max_lpa?: number | null;
+  placed_students_allowed?: boolean | null;
+  upgrade_allowed?: boolean | null;
+  administrative_notes?: string[];
+  ambiguities?: string[];
+  conflicts?: string[];
+  extraction_notes: string;
+}
+
+export interface PlacementOfferItem {
+  id: number;
+  offer_uid: string;
+  company_name: string;
+  job_role: string;
+  drive_id: string;
+  offer_date: string;
+  offer_type: string;
+  total_annual_ctc?: number | null;
+  normalized_lpa?: number | null;
+  internship_stipend?: number | null;
+  currency: string;
+  compensation_period: string;
+  offer_status: string;
+  source_ref: string;
+  updated_at?: string;
+}
+
+export interface PlacementPolicyItem {
+  id: number;
+  name: string;
+  department_id?: number | null;
+  cgpa_to_percentage_multiplier?: number | null;
+  cgpa_to_percentage_offset?: number | null;
+  allow_placed_students?: boolean | null;
+  allow_package_upgrade?: boolean | null;
+  require_strictly_higher_package?: boolean | null;
+  min_absolute_upgrade_lpa?: number | null;
+  min_percentage_upgrade?: number | null;
+  max_offers_per_student?: number | null;
+  counted_offer_statuses: string[];
+  count_withdrawn_declined_revoked: boolean;
+  separate_internship_and_fulltime: boolean;
+  comparison_reference: string;
+  is_active: boolean;
+}
+
+export interface PlacementDataset {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  review_required_rows?: Record<string, unknown>[];
+  mandatory_conditions?: Record<string, unknown>[];
+  preferred_conditions?: Record<string, unknown>[];
+  unsupported_columns?: string[];
+  blocked_confidential_columns?: string[];
+  matched_count?: number;
+  review_required_count?: number;
+  excluded_count?: number;
+  dataset_version_hash: string;
+}
+
+export interface PlacementChatResponse {
+  session_id: string;
+  reply: string;
+  tool_executions: ToolExecutionSummary[];
+  dataset: PlacementDataset;
+  error?: string | null;
+}
+
+export interface PlacementReportItem {
+  id: number;
+  session_id: string;
+  title: string;
+  prompt: string;
+  interpreted_constraints: Record<string, unknown>;
+  columns: string[];
+  row_count: number;
+  export_format: string;
+  dataset_version_hash: string;
+  created_at?: string;
+}
+
+export type OrchestratorMode = 'auto' | 'timetable' | 'placement';
+
+export interface OrchestratorAgentInfo {
+  agent_id: string;
+  name: string;
+  description: string;
+  capabilities: string[];
+  available: boolean;
+  status_note: string;
+}
+
+export interface OrchestratorChatResponse {
+  session_id: string;
+  mode: OrchestratorMode;
+  handled_by_agent: string;
+  handled_by_name: string;
+  routing_reason: string;
+  reply: string;
+  tool_executions: ToolExecutionSummary[];
+  placement_dataset?: PlacementDataset | null;
+  timetable_changed?: boolean;
+  clarification_needed?: boolean;
+  suggested_agent?: string;
   error?: string | null;
 }

@@ -8,7 +8,9 @@ import { ConstraintsPage } from './pages/ConstraintsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkloadPage } from './pages/WorkloadPage';
 import { MeetingsPage } from './pages/MeetingsPage';
+import { PlacementPage } from './pages/PlacementPage';
 import { ReconciliationPage } from './pages/ReconciliationPage';
+import { UnifiedAssistantPage } from './pages/UnifiedAssistantPage';
 import { api } from './services/api';
 import type {
   AcademicConfig,
@@ -27,7 +29,7 @@ import type {
 } from './types';
 
 export function App() {
-  const [activePage, setActivePage] = useState<NavPage>('workspace');
+  const [activePage, setActivePage] = useState<NavPage>('assistant');
   const [collapsed, setCollapsed] = useState(false);
 
   const [context, setContext] = useState<AppContextData | null>(null);
@@ -182,6 +184,15 @@ export function App() {
           </div>
         )}
 
+        {activePage === 'assistant' && (
+          <UnifiedAssistantPage
+            departments={departments}
+            aiAvailable={context?.ai_available ?? false}
+            onNavigate={setActivePage}
+            onTimetableChanged={refreshAll}
+          />
+        )}
+
         {activePage === 'overview' && (
           <OverviewPage stats={stats} onNavigate={setActivePage} />
         )}
@@ -229,6 +240,14 @@ export function App() {
 
         {activePage === 'meetings' && (
           <MeetingsPage faculty={faculty} rooms={rooms} onRefresh={refreshAll} />
+        )}
+
+        {activePage === 'placement' && (
+          <PlacementPage
+            departments={departments}
+            sections={sections}
+            aiAvailable={context?.ai_available ?? false}
+          />
         )}
 
         {activePage === 'reconciliation' && <ReconciliationPage />}

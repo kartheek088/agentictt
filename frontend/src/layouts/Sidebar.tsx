@@ -1,11 +1,13 @@
 import React from 'react';
 import {
+  Bot,
   Sparkles,
   CalendarDays,
   PanelLeftClose,
   PanelLeftOpen,
   BarChart3,
   CalendarClock,
+  Briefcase,
 } from 'lucide-react';
 import type { NavPage } from '../types';
 
@@ -17,10 +19,12 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavPage; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'workspace', label: 'AI Assistant', icon: Sparkles },
+  { id: 'assistant', label: 'Unified Assistant', icon: Bot },
+  { id: 'workspace', label: 'Timetable AI', icon: Sparkles },
   { id: 'timetables', label: 'Timetables', icon: CalendarDays },
   { id: 'meetings', label: 'Meetings', icon: CalendarClock },
   { id: 'workload', label: 'Faculty Workload', icon: BarChart3 },
+  { id: 'placement', label: 'Placement AI', icon: Briefcase },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({

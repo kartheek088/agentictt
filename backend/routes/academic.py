@@ -59,14 +59,20 @@ def _ai_available() -> bool:
 
 @router.get("/health")
 def health_check(db: Session = Depends(get_db)):
+    from backend.placement.database import check_placement_db_health
+
     db_ok = True
     try:
         db.execute(text("SELECT 1"))
     except Exception:
         db_ok = False
+    pl_db_status = check_placement_db_health() if settings.PLACEMENT_AGENT_ENABLED else "disabled"
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "connected" if db_ok else "error",
+        "placement_database": pl_db_status,
+        "placement_agent_enabled": settings.PLACEMENT_AGENT_ENABLED,
+        "orchestrator_available": True,
         "ai_available": _ai_available(),
         "gemini_model": settings.active_model_name,
         "llm_provider": settings.active_llm_provider,
